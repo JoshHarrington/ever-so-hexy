@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_TRIXEL_COLOUR, PALETTE_COLOURS } from "@/lib/colours";
 import {
+  HEX_HEIGHT,
   HEX_ZOOM_LEVEL,
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
@@ -143,7 +144,18 @@ export function HexEditor({
     }
 
     const isMobile = window.innerWidth < MOBILE_BREAKPOINT;
-    const desiredZoom = isMobile ? MOBILE_HEX_ZOOM_LEVEL : HEX_ZOOM_LEVEL;
+    const mobileBottomReserved = 272;
+    const availableHeight = isMobile
+      ? Math.max(200, window.innerHeight - mobileBottomReserved)
+      : window.innerHeight;
+    const baseFontSize =
+      Number.parseFloat(window.getComputedStyle(hexEl).fontSize) || 16;
+    const desiredZoom = isMobile
+      ? Math.min(
+          MOBILE_HEX_ZOOM_LEVEL,
+          Math.max(MIN_ZOOM_LEVEL, (availableHeight - 32) / (HEX_HEIGHT * baseFontSize)),
+        )
+      : HEX_ZOOM_LEVEL;
 
     panzoom.zoom(desiredZoom, { animate: false, force: true });
 
@@ -151,10 +163,10 @@ export function HexEditor({
       const wrapperRect = wrapper.getBoundingClientRect();
       const hexRect = hexEl.getBoundingClientRect();
       const centerX = window.innerWidth / 2 - hexRect.width / 2;
-      // Leave slight vertical room for mobile palette bar
-      const verticalOffset = isMobile ? 48 : 0;
-      const centerY =
-        window.innerHeight / 2 - hexRect.height / 2 - verticalOffset;
+      // Leave room for the 3-row mobile palette and footer
+      const centerY = isMobile
+        ? Math.max(16, (availableHeight - hexRect.height) / 2)
+        : window.innerHeight / 2 - hexRect.height / 2;
 
       const x = (-(hexRect.left - wrapperRect.left) + centerX) / desiredZoom;
       const y = (-(hexRect.top - wrapperRect.top) + centerY) / desiredZoom;
@@ -396,17 +408,17 @@ export function HexEditor({
         </HexGrid>
       </HexWrapper>
 
-      {/* Responsive colour palette: floating side panel on desktop, compact strip above footer on mobile */}
+      {/* Responsive colour palette: floating side panel on desktop, 7x3 grid above footer on mobile */}
       {draftHex && isReady ? (
         <aside
           aria-label="Colour palette"
-          className="pointer-events-none fixed inset-x-0 bottom-20 z-20 flex justify-center px-4 sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 sm:items-center sm:px-0"
+          className="pointer-events-none fixed inset-x-0 bottom-20 z-20 flex justify-center px-3 sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 sm:items-center sm:px-0"
         >
           <div
             data-testid="palette-picker"
-            className="pointer-events-auto flex w-full max-w-md flex-col rounded-2xl bg-white p-4 shadow-lg sm:w-auto sm:rounded-r-none sm:rounded-l-16xl sm:p-8 sm:pr-6"
+            className="pointer-events-auto flex w-full max-w-md flex-col rounded-2xl bg-white p-3 shadow-lg sm:w-auto sm:rounded-r-none sm:rounded-l-16xl sm:p-8 sm:pr-6"
           >
-            <div className="mb-3 flex gap-2 overflow-x-auto pb-2 sm:mb-6 sm:grid sm:grid-cols-3 sm:overflow-visible sm:border-b sm:border-gray-200 sm:pb-6">
+            <div className="mb-3 grid grid-flow-col grid-cols-7 grid-rows-3 justify-items-center gap-1.5 sm:mb-6 sm:grid-flow-row sm:grid-cols-3 sm:grid-rows-none sm:gap-2 sm:border-b sm:border-gray-200 sm:pb-6">
               {PALETTE_COLOURS.map((colour) => {
                 const isSelected = colour.hex === currentColour.hex;
                 return (
@@ -418,7 +430,7 @@ export function HexEditor({
                     aria-pressed={isSelected}
                     onClick={() => setCurrentColour(colour)}
                     className={[
-                      "h-9 w-9 shrink-0 cursor-pointer rounded-full border-2 border-white shadow-sm transition-shadow duration-150 sm:h-10 sm:w-10",
+                      "h-8 w-8 shrink-0 cursor-pointer rounded-full border-2 border-white shadow-sm transition-shadow duration-150 sm:h-10 sm:w-10",
                       isSelected
                         ? "ring-2 ring-slate-600"
                         : "ring-2 ring-transparent hover:ring-slate-400",
@@ -483,8 +495,8 @@ export function HexEditor({
       ) : null}
 
       {draftHex ? (
-        <div className="pointer-events-none fixed bottom-0 z-20 flex w-full items-center justify-between px-4 pb-5 sm:px-6 sm:pb-8">
-          <Tooltip content="Back">
+        <div className="pointer-events-none fixed bottom-0 z-20 flex w-full items-center justify-between gap-2 px-4 pb-5 sm:px-6 sm:pb-8">
+          <Tooltip content="Back" align="start">
             <Badge
               ariaLabel="Back"
               onClick={() => setDraftModalOpen(true)}
@@ -511,7 +523,7 @@ export function HexEditor({
             )}
           </div>
 
-          <div className="w-12" aria-hidden="true" />
+          <div className="w-12 shrink-0" aria-hidden="true" />
         </div>
       ) : null}
     </main>

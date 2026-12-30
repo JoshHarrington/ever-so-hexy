@@ -302,7 +302,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
         <>
           {showResetBtn ? (
             <div className="pointer-events-none fixed bottom-0 left-0 z-20 mb-8 ml-8 hidden sm:block">
-              <Tooltip content="Reset Zoom">
+              <Tooltip content="Reset Zoom" align="start">
                 <Badge ariaLabel="Reset Zoom" onClick={clearFocusedHex}>
                   <ZoomOut className="h-6 w-6" />
                 </Badge>
@@ -367,7 +367,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
                 <Plus className="-ml-1 mr-2 h-5 w-5" /> Add a hexagon
               </TextBadge>
 
-              <Tooltip content="Hide info">
+              <Tooltip content="Hide info" align="end">
                 <Badge
                   ariaLabel="Hide info"
                   onClick={() => setInfoBlockShown(false)}
@@ -384,7 +384,12 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
         <div className="pointer-events-none fixed top-0 z-20 flex w-full justify-end p-6 sm:top-auto sm:right-0 sm:bottom-0 sm:justify-between sm:p-8">
           {focusedHexInfo ? (
             <div className="mr-auto sm:mr-16">
-              <Tooltip content="Zoom out">
+              <Tooltip
+                content="Zoom out"
+                placement="bottom"
+                smPlacement="top"
+                align="start"
+              >
                 <Badge ariaLabel="Zoom out" onClick={clearFocusedHex}>
                   <ZoomOut className="h-6 w-6" />
                 </Badge>
@@ -393,12 +398,22 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           ) : null}
           <HexLabel focusedHexInfo={focusedHexInfo} />
           <div className="ml-auto flex gap-x-4">
-            <Tooltip content="Create Hexagon">
+            <Tooltip
+              content="Create Hexagon"
+              placement="bottom"
+              smPlacement="top"
+              align="center"
+            >
               <Badge href="/new" ariaLabel="Create Hexagon">
                 <Plus className="h-6 w-6" />
               </Badge>
             </Tooltip>
-            <Tooltip content="Show info">
+            <Tooltip
+              content="Show info"
+              placement="bottom"
+              smPlacement="top"
+              align="end"
+            >
               <Badge
                 ariaLabel="Show info"
                 onClick={() => setInfoBlockShown(true)}

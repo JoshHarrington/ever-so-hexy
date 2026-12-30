@@ -150,4 +150,41 @@ describe("HexEditor", () => {
     expect(body.trixels.a1).toBe("#3B82F6");
     expect(body.trixels.a2).toBe("#3B82F6");
   });
+
+  it("renders all 21 palette swatches in a non-scrolling 7x3 mobile grid", async () => {
+    const draftHex = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      top: 3,
+      left: 3,
+      createdAt: new Date("2026-12-30T17:00:00.000Z").toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    render(
+      <HexEditor
+        initialLayers={[[draftHex]]}
+        initialWrapperSize={{ width: 12.6, height: 13.7 }}
+        initialDraftHex={draftHex}
+      />,
+    );
+
+    const picker = await screen.findByTestId("palette-picker");
+    const swatches = picker.querySelectorAll('[data-testid^="palette-button--"]');
+    expect(swatches).toHaveLength(21);
+
+    const grid = swatches[0]!.parentElement;
+    expect(grid).toHaveClass(
+      "grid",
+      "grid-flow-col",
+      "grid-cols-7",
+      "grid-rows-3",
+      "sm:grid-flow-row",
+      "sm:grid-cols-3",
+      "sm:grid-rows-none",
+    );
+    expect(grid).not.toHaveClass("overflow-x-auto");
+  });
 });
