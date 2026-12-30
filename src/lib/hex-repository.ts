@@ -1,0 +1,220 @@
+import { and, asc, desc, eq, lt, sql } from "drizzle-orm";
+import { unstable_cache } from "next/cache";
+import { getDb } from "@/db";
+import { hexes } from "@/db/schema";
+import type { HexRecord } from "./hex-layout";
+import {
+  createDefaultTrixels,
+  isPublishingEnabled,
+  type TrixelMap,
+} from "./trixels";
+
+export const HEXES_CACHE_TAG = "hexes";
+const HEX_ORDER_LOCK_ID = 74839201;
+
+export async function getAllHexesOrdered(): Promise<HexRecord[]> {
+  const db = getDb();
+  return db
+    .select()
+    .from(hexes)
+    .orderBy(asc(hexes.order));
+}
+
+export const getCachedHexesOrdered = unstable_cache(
+  async (): Promise<HexRecord[]> => {
+    const rows = await getAllHexesOrdered();
+    return rows.map((row) => ({
+      ...row,
+      createdAt:
+        row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
+      updatedAt:
+        row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+    }));
+  },
+  ["all-hexes-ordered"],
+  {
+    tags: [HEXES_CACHE_TAG],
+    revalidate: 60,
+  },
+);
+
+export async function getAllHexesForAdmin(): Promise<HexRecord[]> {
+  const db = getDb();
+  return db
+    .select()
+    .from(hexes)
+    .orderBy(desc(hexes.createdAt));
+}
+
+export async function findOwnedDraftHex(
+  id: number,
+  order?: number,
+): Promise<HexRecord | null> {
+  const db = getDb();
+  const conditions = [eq(hexes.id, id), eq(hexes.draft, true)];
+  if (order !== undefined) {
+    conditions.push(eq(hexes.order, order));
+  }
+
+  const [row] = await db
+    .select()
+    .from(hexes)
+    .where(and(...conditions))
+    .limit(1);
+
+  return row ?? null;
+}
+
+export async function createDraftHex(
+  countryCode: string | null,
+): Promise<HexRecord> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(${HEX_ORDER_LOCK_ID})`);
+
+    const result = await tx.execute<{ next_order: number }>(sql`
+      SELECT COALESCE(
+        (
+          SELECT s.n::int
+          FROM generate_series(
+            1,
+            COALESCE((SELECT MAX("order") FROM hexes), 0) + 1
+          ) AS s(n)
+          LEFT JOIN hexes h ON h."order" = s.n
+          WHERE h.id IS NULL
+          ORDER BY s.n ASC
+          LIMIT 1
+        ),
+        1
+      ) AS next_order
+    `);
+
+    const nextOrder = Number(result.rows[0]?.next_order ?? 1);
+    const now = new Date();
+
+    const [created] = await tx
+      .insert(hexes)
+      .values({
+        order: nextOrder,
+        draft: true,
+        countryCode,
+        trixels: createDefaultTrixels(),
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    if (!created) {
+      throw new Error("Failed to insert new draft hexagon.");
+    }
+
+    return created;
+  });
+}
+
+export async function updateOwnedDraftTrixels(
+  id: number,
+  order: number,
+  trixels: TrixelMap,
+): Promise<HexRecord | null> {
+  const db = getDb();
+  const [updated] = await db
+    .update(hexes)
+    .set({
+      trixels,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+    )
+    .returning();
+
+  return updated ?? null;
+}
+
+export type PublishResult =
+  | { status: "published"; hex: HexRecord }
+  | { status: "not_found" }
+  | { status: "too_few_colours" };
+
+export async function publishOwnedDraftHex(
+  id: number,
+  order: number,
+  trixelsOverride?: TrixelMap,
+): Promise<PublishResult> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(hexes)
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .limit(1);
+
+    if (!existing) {
+      return { status: "not_found" as const };
+    }
+
+    const trixelsToPublish = trixelsOverride ?? existing.trixels;
+    if (!isPublishingEnabled(trixelsToPublish)) {
+      return { status: "too_few_colours" as const };
+    }
+
+    const [updated] = await tx
+      .update(hexes)
+      .set({
+        trixels: trixelsToPublish,
+        draft: false,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .returning();
+
+    if (!updated) {
+      return { status: "not_found" as const };
+    }
+
+    return { status: "published" as const, hex: updated };
+  });
+}
+
+export async function deleteOwnedDraftHex(
+  id: number,
+  order: number,
+): Promise<boolean> {
+  const db = getDb();
+  const deleted = await db
+    .delete(hexes)
+    .where(
+      and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+    )
+    .returning({ id: hexes.id });
+
+  return deleted.length > 0;
+}
+
+export async function deleteHexById(id: number): Promise<boolean> {
+  const db = getDb();
+  const deleted = await db
+    .delete(hexes)
+    .where(eq(hexes.id, id))
+    .returning({ id: hexes.id });
+
+  return deleted.length > 0;
+}
+
+export async function deleteStaleDrafts(olderThanHours = 24): Promise<number> {
+  const db = getDb();
+  const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
+  const deleted = await db
+    .delete(hexes)
+    .where(and(eq(hexes.draft, true), lt(hexes.updatedAt, cutoff)))
+    .returning({ id: hexes.id });
+
+  return deleted.length;
+}

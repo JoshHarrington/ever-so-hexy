@@ -1,0 +1,45 @@
+"use client";
+
+import { useEffect, useId, type ReactNode } from "react";
+
+interface ModalProps {
+  title: string;
+  dismiss: () => void;
+  children: ReactNode;
+}
+
+export function Modal({ title, dismiss, children }: ModalProps) {
+  const titleId = useId();
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        dismiss();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [dismiss]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+    >
+      <div
+        className="absolute inset-0 bg-gray-900/50 cursor-pointer"
+        onClick={dismiss}
+        aria-hidden="true"
+      />
+      <div className="relative z-10 w-full max-w-md rounded-16xl bg-white px-8 py-8 shadow-xl sm:px-10">
+        <h3 id={titleId} className="mb-3 text-3xl font-bold text-slate-900">
+          {title}
+        </h3>
+        {children}
+      </div>
+    </div>
+  );
+}
