@@ -1,23 +1,26 @@
 #!/bin/bash
 set -e
 
-strip_channel_binding() {
+normalize_database_url() {
   ruby -ruri -e '
     uri = URI.parse(ARGV[0])
-    if uri.query
-      params = URI.decode_www_form(uri.query).reject { |k, _| k == "channel_binding" }
-      uri.query = params.empty? ? nil : URI.encode_www_form(params)
+    params = uri.query ? URI.decode_www_form(uri.query) : []
+    params.reject! { |k, _| k == "channel_binding" }
+    if uri.host && uri.host.end_with?(".neon.tech") && params.none? { |k, _| k == "options" }
+      endpoint_id = uri.host.split(".").first.sub(/-pooler\z/, "")
+      params << ["options", "endpoint=#{endpoint_id}"]
     end
+    uri.query = params.empty? ? nil : URI.encode_www_form(params)
     print uri.to_s
   ' "$1"
 }
 
 if [ -n "$DATABASE_URL" ]; then
-  export DATABASE_URL="$(strip_channel_binding "$DATABASE_URL")"
+  export DATABASE_URL="$(normalize_database_url "$DATABASE_URL")"
 fi
 
 if [ -n "$DATABASE_URL_UNPOOLED" ]; then
-  export DATABASE_URL_UNPOOLED="$(strip_channel_binding "$DATABASE_URL_UNPOOLED")"
+  export DATABASE_URL_UNPOOLED="$(normalize_database_url "$DATABASE_URL_UNPOOLED")"
   echo "Running database migrations (unpooled)..."
   DATABASE_URL="$DATABASE_URL_UNPOOLED" bundle exec rails db:migrate
 elif [ -n "$DATABASE_URL" ]; then
