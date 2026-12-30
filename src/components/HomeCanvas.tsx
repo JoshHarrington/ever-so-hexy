@@ -14,6 +14,8 @@ import type { HexWrapperSize, PublicHexSlot } from "@/lib/hex-layout";
 import {
   computePinchTransform,
   createPinchAnchor,
+  getDistance,
+  getMidpoint,
   type PinchAnchor,
   type Point,
 } from "@/lib/pinch-zoom";
@@ -203,6 +205,9 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     const isExcludedTarget = (target: EventTarget | null): boolean =>
       target instanceof Element && Boolean(target.closest(".panzoom-exclude"));
 
+    const isMobileInteraction = (event: PointerEvent): boolean =>
+      event.pointerType === "touch" || window.innerWidth < MOBILE_BREAKPOINT;
+
     const onZoom = (event: Event) => {
       const detail = (event as CustomEvent<{ scale: number }>).detail;
       const isDefault =
@@ -243,15 +248,18 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       hasDragged: boolean;
     } | null = null;
     let pinchAnchor: PinchAnchor | null = null;
+    let pinchStartMidpoint: Point | null = null;
     let didPinchInGesture = false;
 
     const capturePinchAnchor = () => {
       const pointers = Array.from(activePointers.values());
       if (pointers.length < 2) {
         pinchAnchor = null;
+        pinchStartMidpoint = null;
         return;
       }
       const pan = panzoom.getPan();
+      pinchStartMidpoint = getMidpoint(pointers[0]!, pointers[1]!);
       pinchAnchor = createPinchAnchor({
         pointerA: pointers[0]!,
         pointerB: pointers[1]!,
@@ -289,6 +297,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           hasDragged: false,
         };
         pinchAnchor = null;
+        pinchStartMidpoint = null;
         didPinchInGesture = false;
       } else if (activePointers.size === 2) {
         capturePinchAnchor();
@@ -327,6 +336,15 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
             unfocusHex();
           }
           panzoom.zoom(next.scale, { animate: false });
+        } else if (
+          isMobileInteraction(event) &&
+          pinchStartMidpoint &&
+          getDistance(
+            getMidpoint(pointers[0]!, pointers[1]!),
+            pinchStartMidpoint,
+          ) >= 3
+        ) {
+          unfocusHex();
         }
         panzoom.pan(next.x, next.y, { animate: false });
         return;
@@ -335,11 +353,15 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       if (activePointers.size === 1 && panState) {
         const dx = event.clientX - panState.startClientX;
         const dy = event.clientY - panState.startClientY;
+        const dragDistance = Math.hypot(dx, dy);
 
-        if (!panState.hasDragged && Math.hypot(dx, dy) < 3) return;
+        if (!panState.hasDragged && dragDistance < 3) return;
         if (!panState.hasDragged) {
           panState.hasDragged = true;
           startPan();
+        }
+        if (dragDistance >= 3 && isMobileInteraction(event)) {
+          unfocusHex();
         }
 
         const scale = panzoom.getScale();
@@ -367,12 +389,14 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           hasDragged: didPinchInGesture,
         };
         pinchAnchor = null;
+        pinchStartMidpoint = null;
       } else {
         if (didPinchInGesture || panState?.hasDragged) {
           endPan();
         }
         panState = null;
         pinchAnchor = null;
+        pinchStartMidpoint = null;
         didPinchInGesture = false;
       }
     };
@@ -382,6 +406,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       activePointers.clear();
       panState = null;
       pinchAnchor = null;
+      pinchStartMidpoint = null;
       didPinchInGesture = false;
       endPan();
     };

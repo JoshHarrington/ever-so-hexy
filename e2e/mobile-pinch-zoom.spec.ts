@@ -446,4 +446,66 @@ test.describe("Mobile pinch to zoom", () => {
     expect(afterOutState.scale).toBeGreaterThan(2.0);
     expect(afterOutState.scale).toBeLessThan(zoomedInState.scale);
   });
+
+  test("single-finger touch drag away from a focused hexagon clears focus without resetting zoom", async ({
+    page,
+  }) => {
+    await waitForMobileCanvasReady(page);
+
+    const hexes = await page.evaluate(() => {
+      const elements = Array.from(
+        document.querySelectorAll<SVGElement>("[data-hex-order]"),
+      );
+      const visible: Array<{ order: string; cx: number; cy: number }> = [];
+      for (const hex of elements) {
+        const rect = hex.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (cx > 50 && cx < 340 && cy > 120 && cy < 720) {
+          visible.push({
+            order: hex.getAttribute("data-hex-order")!,
+            cx,
+            cy,
+          });
+        }
+      }
+      return visible;
+    });
+
+    expect(hexes.length).toBeGreaterThanOrEqual(2);
+    const target = hexes[0]!;
+    const sibling = hexes[1]!;
+    const siblingLocator = page.locator(`[data-hex-order="${sibling.order}"]`);
+
+    await page.touchscreen.tap(target.cx, target.cy);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await waitFrames(page, 3);
+
+    const beforeDrag = await getCanvasState(page);
+    expect(
+      Math.abs(beforeDrag.scale - MOBILE_HEX_ZOOM_LEVEL),
+    ).toBeLessThanOrEqual(0.05);
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    await dispatchSingleTouchDrag(
+      page,
+      { x: 240, y: 460 },
+      { x: 140, y: 380 },
+    );
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(siblingLocator).toHaveClass(/opacity-100/);
+    await expect(siblingLocator).not.toHaveClass(/opacity-50/);
+    await expect(
+      page.getByRole("button", { name: "Zoom out" }),
+    ).not.toBeVisible();
+
+    const afterDrag = await getCanvasState(page);
+    expect(afterDrag.rect.left - beforeDrag.rect.left).toBeLessThan(-50);
+    expect(afterDrag.rect.top - beforeDrag.rect.top).toBeLessThan(-50);
+    expect(
+      Math.abs(afterDrag.scale - MOBILE_HEX_ZOOM_LEVEL),
+    ).toBeLessThanOrEqual(0.05);
+  });
 });
