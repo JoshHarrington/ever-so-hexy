@@ -47,6 +47,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
   const panzoomRef = useRef<PanzoomObject | null>(null);
   const panEndTimerRef = useRef<number | null>(null);
   const isPanningRef = useRef(false);
+  const focusedHexOrderRef = useRef<number | null>(null);
 
   const [focusedHexOrder, setFocusedHexOrder] = useState<number | null>(null);
   const [moreInfoShown, setMoreInfoShown] = useState(false);
@@ -73,6 +74,10 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
 
   const focusedHexInfo =
     focusedHexOrder !== null ? (hexByOrder.get(focusedHexOrder) ?? null) : null;
+
+  useEffect(() => {
+    focusedHexOrderRef.current = focusedHexOrder;
+  }, [focusedHexOrder]);
 
   const resetView = useCallback(() => {
     const panzoom = panzoomRef.current;
@@ -114,6 +119,11 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     panzoom.zoom(desiredZoom, { animate: false, force: true });
 
     requestAnimationFrame(() => {
+      if (focusedHexOrderRef.current !== order) {
+        setIsReady(true);
+        return;
+      }
+
       const wrapperRect = wrapper.getBoundingClientRect();
       const hexRect = hexEl.getBoundingClientRect();
       const centerX = window.innerWidth / 2 - hexRect.width / 2;
@@ -129,13 +139,22 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     });
   }, [resetView]);
 
-  const clearFocusedHex = useCallback(() => {
+  const unfocusHex = useCallback(() => {
+    if (focusedHexOrderRef.current === null) return;
+    focusedHexOrderRef.current = null;
     setFocusedHexOrder(null);
     if (typeof window !== "undefined") {
       window.history.replaceState(null, "", window.location.pathname);
     }
+  }, []);
+
+  const clearFocusedHex = useCallback(() => {
+    unfocusHex();
+    if (typeof window !== "undefined" && window.location.hash) {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     resetView();
-  }, [resetView]);
+  }, [resetView, unfocusHex]);
 
   const handleSelectHex = useCallback(
     (order: number) => {
@@ -146,6 +165,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
         return;
       }
 
+      focusedHexOrderRef.current = order;
       setFocusedHexOrder(order);
       setInfoBlockShown(false);
       window.history.replaceState(null, "", `${window.location.pathname}#${order}`);
@@ -301,7 +321,11 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           maxScale: MAX_ZOOM_LEVEL,
         });
 
-        if (Math.abs(next.scale - panzoom.getScale()) >= 1e-6) {
+        const currentScale = panzoom.getScale();
+        if (Math.abs(next.scale - currentScale) >= 1e-6) {
+          if (next.scale < currentScale) {
+            unfocusHex();
+          }
           panzoom.zoom(next.scale, { animate: false });
         }
         panzoom.pan(next.x, next.y, { animate: false });
@@ -373,8 +397,9 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
 
       const origin = getOrigin();
 
+      const currentScale = panzoom.getScale();
       const target = computeWheelZoomTarget({
-        currentScale: panzoom.getScale(),
+        currentScale,
         cursorOffset: {
           x: event.clientX - origin.x,
           y: event.clientY - origin.y,
@@ -386,6 +411,9 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       });
 
       if (!target) return;
+      if (target.scale < currentScale) {
+        unfocusHex();
+      }
       panzoom.zoom(target.scale, { animate: false, focal: target.focal });
     };
 
@@ -403,6 +431,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     const initialHashOrder = parseHashOrder();
     if (initialHashOrder !== null) {
       requestAnimationFrame(() => {
+        focusedHexOrderRef.current = initialHashOrder;
         setFocusedHexOrder(initialHashOrder);
         setInfoBlockShown(false);
         centerOnHex(initialHashOrder);
@@ -428,7 +457,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       panzoom.destroy();
       panzoomRef.current = null;
     };
-  }, [centerOnHex, resetView]);
+  }, [centerOnHex, resetView, unfocusHex]);
 
   // Re-center whenever focused hex changes
   useEffect(() => {
@@ -470,6 +499,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           event.preventDefault();
         }
         if (event.key === "-") {
+          unfocusHex();
           panzoom.zoomOut();
         } else if (event.key === "=") {
           panzoom.zoomIn();
@@ -483,7 +513,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearFocusedHex]);
+  }, [clearFocusedHex, unfocusHex]);
 
   return (
     <main className="relative h-screen w-full overflow-hidden">
