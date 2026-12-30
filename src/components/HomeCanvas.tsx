@@ -11,6 +11,12 @@ import {
   MOBILE_HEX_ZOOM_LEVEL,
 } from "@/lib/constants";
 import type { HexWrapperSize, PublicHexSlot } from "@/lib/hex-layout";
+import {
+  computePinchTransform,
+  createPinchAnchor,
+  type PinchAnchor,
+  type Point,
+} from "@/lib/pinch-zoom";
 import { computeWheelZoomTarget, normalizeWheelDelta } from "@/lib/wheel-zoom";
 import { Badge, TextBadge } from "./Badge";
 import { HexGrid } from "./HexGrid";
@@ -162,8 +168,20 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       minScale: MIN_ZOOM_LEVEL,
       maxScale: MAX_ZOOM_LEVEL,
       origin: "0 0",
+      noBind: true,
     });
     panzoomRef.current = panzoom;
+
+    const getOrigin = (): Point => {
+      const parentRect = parent.getBoundingClientRect();
+      return {
+        x: parentRect.left + parent.clientLeft + wrapper.offsetLeft,
+        y: parentRect.top + parent.clientTop + wrapper.offsetTop,
+      };
+    };
+
+    const isExcludedTarget = (target: EventTarget | null): boolean =>
+      target instanceof Element && Boolean(target.closest(".panzoom-exclude"));
 
     const onZoom = (event: Event) => {
       const detail = (event as CustomEvent<{ scale: number }>).detail;
@@ -176,19 +194,176 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       setShowResetBtn(!isDefault && !isMobileDefault);
     };
 
-    const onPanStart = () => {
+    const startPan = () => {
       if (panEndTimerRef.current !== null) {
         window.clearTimeout(panEndTimerRef.current);
+        panEndTimerRef.current = null;
       }
       isPanningRef.current = true;
       setCurrentlyPanning(true);
     };
 
-    const onPanEnd = () => {
+    const endPan = () => {
+      if (panEndTimerRef.current !== null) {
+        window.clearTimeout(panEndTimerRef.current);
+      }
       panEndTimerRef.current = window.setTimeout(() => {
         isPanningRef.current = false;
         setCurrentlyPanning(false);
+        panEndTimerRef.current = null;
       }, 60);
+    };
+
+    const activePointers = new Map<number, Point>();
+    let panState: {
+      startClientX: number;
+      startClientY: number;
+      origX: number;
+      origY: number;
+      hasDragged: boolean;
+    } | null = null;
+    let pinchAnchor: PinchAnchor | null = null;
+    let didPinchInGesture = false;
+
+    const capturePinchAnchor = () => {
+      const pointers = Array.from(activePointers.values());
+      if (pointers.length < 2) {
+        pinchAnchor = null;
+        return;
+      }
+      const pan = panzoom.getPan();
+      pinchAnchor = createPinchAnchor({
+        pointerA: pointers[0]!,
+        pointerB: pointers[1]!,
+        origin: getOrigin(),
+        transform: {
+          scale: panzoom.getScale(),
+          x: pan.x,
+          y: pan.y,
+        },
+      });
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (isExcludedTarget(event.target)) return;
+
+      // Prevent text selection / drag ghosts for mouse, but leave touch
+      // pointerdown uncancelled so single-tap click events fire reliably.
+      if (event.pointerType === "mouse") {
+        event.preventDefault();
+      }
+
+      activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (activePointers.size === 1) {
+        const pan = panzoom.getPan();
+        panState = {
+          startClientX: event.clientX,
+          startClientY: event.clientY,
+          origX: pan.x,
+          origY: pan.y,
+          hasDragged: false,
+        };
+        pinchAnchor = null;
+        didPinchInGesture = false;
+      } else if (activePointers.size === 2) {
+        capturePinchAnchor();
+        panState = null;
+        didPinchInGesture = true;
+        startPan();
+      }
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (!activePointers.has(event.pointerId)) return;
+
+      activePointers.set(event.pointerId, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+
+      if (activePointers.size >= 2) {
+        if (!pinchAnchor) {
+          capturePinchAnchor();
+          if (!pinchAnchor) return;
+        }
+        const pointers = Array.from(activePointers.values());
+        const next = computePinchTransform({
+          anchor: pinchAnchor,
+          pointerA: pointers[0]!,
+          pointerB: pointers[1]!,
+          origin: getOrigin(),
+          minScale: MIN_ZOOM_LEVEL,
+          maxScale: MAX_ZOOM_LEVEL,
+        });
+
+        if (Math.abs(next.scale - panzoom.getScale()) >= 1e-6) {
+          panzoom.zoom(next.scale, { animate: false });
+        }
+        panzoom.pan(next.x, next.y, { animate: false });
+        return;
+      }
+
+      if (activePointers.size === 1 && panState) {
+        const dx = event.clientX - panState.startClientX;
+        const dy = event.clientY - panState.startClientY;
+
+        if (!panState.hasDragged && Math.hypot(dx, dy) < 3) return;
+        if (!panState.hasDragged) {
+          panState.hasDragged = true;
+          startPan();
+        }
+
+        const scale = panzoom.getScale();
+        panzoom.pan(panState.origX + dx / scale, panState.origY + dy / scale, {
+          animate: false,
+        });
+      }
+    };
+
+    const onPointerEnd = (event: PointerEvent) => {
+      if (!activePointers.has(event.pointerId)) return;
+
+      activePointers.delete(event.pointerId);
+
+      if (activePointers.size >= 2) {
+        capturePinchAnchor();
+      } else if (activePointers.size === 1) {
+        const [remaining] = activePointers.values();
+        const pan = panzoom.getPan();
+        panState = {
+          startClientX: remaining!.x,
+          startClientY: remaining!.y,
+          origX: pan.x,
+          origY: pan.y,
+          hasDragged: didPinchInGesture,
+        };
+        pinchAnchor = null;
+      } else {
+        if (didPinchInGesture || panState?.hasDragged) {
+          endPan();
+        }
+        panState = null;
+        pinchAnchor = null;
+        didPinchInGesture = false;
+      }
+    };
+
+    const onWindowBlur = () => {
+      if (activePointers.size === 0) return;
+      activePointers.clear();
+      panState = null;
+      pinchAnchor = null;
+      didPinchInGesture = false;
+      endPan();
+    };
+
+    const onGesture = (event: Event) => {
+      event.preventDefault();
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -196,15 +371,13 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       const delta = normalizeWheelDelta(event);
       if (delta === 0) return;
 
-      const parentRect = parent.getBoundingClientRect();
-      const originX = parentRect.left + parent.clientLeft + wrapper.offsetLeft;
-      const originY = parentRect.top + parent.clientTop + wrapper.offsetTop;
+      const origin = getOrigin();
 
       const target = computeWheelZoomTarget({
         currentScale: panzoom.getScale(),
         cursorOffset: {
-          x: event.clientX - originX,
-          y: event.clientY - originY,
+          x: event.clientX - origin.x,
+          y: event.clientY - origin.y,
         },
         delta,
         ctrlKey: event.ctrlKey,
@@ -217,9 +390,14 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     };
 
     parent.addEventListener("wheel", onWheel, { passive: false });
+    parent.addEventListener("pointerdown", onPointerDown);
+    parent.addEventListener("gesturestart", onGesture, { passive: false });
+    parent.addEventListener("gesturechange", onGesture, { passive: false });
     wrapper.addEventListener("panzoomzoom", onZoom);
-    wrapper.addEventListener("panzoompan", onPanStart);
-    wrapper.addEventListener("panzoomend", onPanEnd);
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerEnd, { passive: true });
+    window.addEventListener("pointercancel", onPointerEnd, { passive: true });
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("resize", updateSize);
 
     const initialHashOrder = parseHashOrder();
@@ -238,9 +416,14 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
         window.clearTimeout(panEndTimerRef.current);
       }
       parent.removeEventListener("wheel", onWheel);
+      parent.removeEventListener("pointerdown", onPointerDown);
+      parent.removeEventListener("gesturestart", onGesture);
+      parent.removeEventListener("gesturechange", onGesture);
       wrapper.removeEventListener("panzoomzoom", onZoom);
-      wrapper.removeEventListener("panzoompan", onPanStart);
-      wrapper.removeEventListener("panzoomend", onPanEnd);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("resize", updateSize);
       panzoom.destroy();
       panzoomRef.current = null;
