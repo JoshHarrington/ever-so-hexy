@@ -1,0 +1,81 @@
+FROM node:14.18.0-buster-slim AS node
+
+FROM ruby:3.0.1-slim-buster AS builder
+
+# Debian Buster is EOL — point apt to archive.debian.org
+RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g; /buster-updates/d' /etc/apt/sources.list && \
+    apt-get update -o Acquire::Check-Valid-Until=false && \
+    apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      curl \
+      git \
+      liblzma-dev \
+      libpq-dev \
+      libxml2-dev \
+      libxslt1-dev \
+      patch \
+      pkg-config \
+      shared-mime-info \
+      zlib1g-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node /opt /opt
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    YARN_DIR=$(ls -d /opt/yarn-v* | head -n 1) && \
+    ln -sf "$YARN_DIR/bin/yarn" /usr/local/bin/yarn && \
+    ln -sf "$YARN_DIR/bin/yarnpkg" /usr/local/bin/yarnpkg
+
+WORKDIR /app
+
+RUN gem install bundler -v 2.2.17 --no-document
+
+COPY Gemfile Gemfile.lock ./
+RUN bundle config set --local without 'development test' && \
+    bundle install --jobs 4 --retry 3
+
+COPY package.json yarn.lock ./
+RUN yarn install --frozen-lockfile
+
+COPY . .
+
+RUN RAILS_ENV=production NODE_ENV=production SECRET_KEY_BASE=dummy \
+    bundle exec rails webpacker:compile && \
+    rm -rf node_modules spec tmp/cache log/*
+
+FROM ruby:3.0.1-slim-buster
+
+RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g; /buster-updates/d' /etc/apt/sources.list && \
+    apt-get update -o Acquire::Check-Valid-Until=false && \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      libpq5 \
+      libxml2 \
+      libxslt1.1 \
+      shared-mime-info \
+      tzdata && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+
+RUN gem install bundler -v 2.2.17 --no-document
+
+WORKDIR /app
+
+COPY --from=builder /usr/local/bundle /usr/local/bundle
+COPY --from=builder /app /app
+
+RUN mkdir -p tmp/pids log
+
+ENV RAILS_ENV=production \
+    RACK_ENV=production \
+    RAILS_SERVE_STATIC_FILES=1 \
+    RAILS_LOG_TO_STDOUT=1 \
+    PORT=80
+
+EXPOSE 80
+
+CMD ["bundle", "exec", "puma", "-C", "config/puma.rb"]
