@@ -34,6 +34,7 @@ An experimental collaborative hexagon art project by Josh Harrington and Sam Les
 | --- | --- |
 | `pnpm dev` | Start Next.js development server |
 | `pnpm build` | Build production bundle (build-time safe without `DATABASE_URL`) |
+| `pnpm build:vercel` | Run Drizzle migrations (if DB URL is set) and build for Vercel |
 | `pnpm typecheck` | Run TypeScript compiler checks (`tsc --noEmit`) |
 | `pnpm lint` | Run ESLint with Next.js Core Web Vitals & TypeScript rules |
 | `pnpm test` | Run Vitest unit and API security tests |
@@ -51,6 +52,6 @@ An experimental collaborative hexagon art project by Josh Harrington and Sam Les
    - `ADMIN_USERNAME`
    - `ADMIN_PASSWORD`
    - `NEXT_PUBLIC_GTM_ID` (optional — Google Tag Manager is omitted when unset)
-3. Run `pnpm db:migrate` against your production `DATABASE_URL` once during setup (and whenever adding future migrations).
+3. `vercel.json` runs `pnpm build:vercel`, which automatically executes `drizzle-kit migrate` during deployment using `DATABASE_URL_UNPOOLED` (falling back to `DATABASE_URL`, and skipping when neither is set).
 4. `vercel.json` declares a daily **Vercel Schedule** (`cleanup-stale-drafts`, `0 3 * * *` UTC) targeting the private function at `src/app/api/schedules/cleanup-drafts/route.ts` to clean up abandoned drafts older than 24 hours.
 5. Geolocation uses Vercel's built-in `x-vercel-ip-country` header — no external IP lookup API or visitor IP storage is required.
