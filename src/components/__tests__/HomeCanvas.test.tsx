@@ -1,19 +1,71 @@
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_ZOOM_LEVEL,
+  HEX_ZOOM_LEVEL,
+  MAX_ZOOM_LEVEL,
+  MIN_ZOOM_LEVEL,
+} from "@/lib/constants";
 import { createDefaultTrixels } from "@/lib/trixels";
 import { HomeCanvas } from "../HomeCanvas";
 
+const panzoomState = {
+  scale: 1,
+  pan: { x: 0, y: 0 },
+};
+
+const mockZoom = vi.fn((scale: number) => {
+  panzoomState.scale = scale;
+});
+const mockZoomIn = vi.fn(() => {
+  panzoomState.scale = Math.min(MAX_ZOOM_LEVEL, panzoomState.scale + 0.2);
+});
+const mockZoomOut = vi.fn(() => {
+  panzoomState.scale = Math.max(MIN_ZOOM_LEVEL, panzoomState.scale - 0.2);
+});
+const mockPan = vi.fn((x: number, y: number) => {
+  panzoomState.pan = { x, y };
+});
+const mockGetScale = vi.fn(() => panzoomState.scale);
+const mockGetPan = vi.fn(() => ({ ...panzoomState.pan }));
+
 vi.mock("@panzoom/panzoom", () => ({
   default: () => ({
-    zoom: vi.fn(),
-    zoomIn: vi.fn(),
-    zoomOut: vi.fn(),
+    zoom: mockZoom,
+    zoomIn: mockZoomIn,
+    zoomOut: mockZoomOut,
     zoomWithWheel: vi.fn(),
-    pan: vi.fn(),
+    pan: mockPan,
+    getScale: mockGetScale,
+    getPan: mockGetPan,
     destroy: vi.fn(),
   }),
 }));
+
+function dispatchPointerEvent(
+  target: EventTarget,
+  type: "pointerdown" | "pointermove" | "pointerup",
+  init: {
+    pointerId: number;
+    pointerType?: string;
+    clientX: number;
+    clientY: number;
+    button?: number;
+  },
+) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    pointerId: { value: init.pointerId },
+    pointerType: { value: init.pointerType ?? "touch" },
+    clientX: { value: init.clientX },
+    clientY: { value: init.clientY },
+    button: { value: init.button ?? 0 },
+  });
+  act(() => {
+    target.dispatchEvent(event);
+  });
+}
 
 describe("HomeCanvas", () => {
   const sampleHex = {
@@ -27,9 +79,66 @@ describe("HomeCanvas", () => {
     trixels: createDefaultTrixels(),
   };
 
+  const secondHex = {
+    empty: false as const,
+    order: 2,
+    draft: false,
+    top: 3,
+    left: 10,
+    createdAt: new Date("2026-12-30T17:05:00.000Z").toISOString(),
+    countryCode: "US",
+    trixels: createDefaultTrixels(),
+  };
+
   beforeEach(() => {
     window.history.replaceState(null, "", "/");
+    panzoomState.scale = 1;
+    panzoomState.pan = { x: 0, y: 0 };
+    mockZoom.mockClear();
+    mockZoomIn.mockClear();
+    mockZoomOut.mockClear();
+    mockPan.mockClear();
+    mockGetScale.mockClear();
+    mockGetPan.mockClear();
   });
+
+  async function renderAndFocusFirstHex() {
+    const utils = render(
+      <HomeCanvas
+        layers={[[sampleHex, secondHex]]}
+        hexWrapperSize={{ width: 20, height: 13.7 }}
+      />,
+    );
+
+    const hideInfoButton = await screen.findByRole("button", {
+      name: "Hide info",
+    });
+    fireEvent.click(hideInfoButton);
+
+    const hex1 = utils.container.querySelector("svg#id-1");
+    const hex2 = utils.container.querySelector("svg#id-2");
+    expect(hex1).not.toBeNull();
+    expect(hex2).not.toBeNull();
+
+    fireEvent.click(hex1!);
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("#1");
+      expect(hex2).toHaveClass("opacity-50");
+      expect(
+        screen.getByRole("button", { name: "Zoom out" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("#1")).toBeInTheDocument();
+      expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    });
+
+    const parent =
+      utils.container.querySelector('[data-testid="hex-wrapper"]')
+        ?.parentElement ?? null;
+    expect(parent).not.toBeNull();
+
+    return { ...utils, hex1: hex1!, hex2: hex2!, parent: parent! };
+  }
 
   it("places top-bar tooltips below buttons on mobile and above on desktop with edge-safe alignment", async () => {
     const { container } = render(
@@ -97,5 +206,153 @@ describe("HomeCanvas", () => {
       "sm:bottom-full",
       "left-0",
     );
+  });
+
+  it("clears focus on wheel zoom-out without resetting zoom, while keeping focus on zoom-in", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+
+    // Zoom in via wheel should keep focus
+    fireEvent.wheel(parent, { deltaY: -100, clientX: 300, clientY: 200 });
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeInTheDocument();
+    expect(screen.getByText("#1")).toBeInTheDocument();
+    const zoomedInScale = panzoomState.scale;
+    expect(zoomedInScale).toBeGreaterThan(HEX_ZOOM_LEVEL);
+
+    // Zoom out via wheel should immediately clear focus without resetting zoom
+    fireEvent.wheel(parent, { deltaY: 100, clientX: 300, clientY: 200 });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
+  });
+
+  it("clears focus on ctrl+wheel pinch-out without resetting zoom, while keeping focus on pinch-in", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+
+    // Trackpad pinch-in keeps focus
+    fireEvent.wheel(parent, {
+      deltaY: -20,
+      ctrlKey: true,
+      clientX: 300,
+      clientY: 200,
+    });
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(panzoomState.scale).toBeGreaterThan(HEX_ZOOM_LEVEL);
+
+    // Trackpad pinch-out immediately clears focus without resetting zoom
+    fireEvent.wheel(parent, {
+      deltaY: 20,
+      ctrlKey: true,
+      clientX: 300,
+      clientY: 200,
+    });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
+  });
+
+  it("clears focus on two-finger touch pinch-out without resetting zoom, while keeping focus on pinch-in", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 1,
+      clientX: 200,
+      clientY: 300,
+    });
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 2,
+      clientX: 300,
+      clientY: 300,
+    });
+
+    // Spread fingers apart (zoom in) keeps focus
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      clientX: 190,
+      clientY: 300,
+    });
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 2,
+      clientX: 310,
+      clientY: 300,
+    });
+
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(panzoomState.scale).toBeGreaterThan(HEX_ZOOM_LEVEL);
+
+    // Pinch fingers closer (zoom out) clears focus without resetting zoom
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      clientX: 210,
+      clientY: 300,
+    });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(panzoomState.scale).toBeGreaterThan(3);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
+
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 1,
+      clientX: 210,
+      clientY: 300,
+    });
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 2,
+      clientX: 310,
+      clientY: 300,
+    });
+  });
+
+  it("clears focus on Ctrl/Cmd+- keyboard zoom-out without resetting view", async () => {
+    const { hex2 } = await renderAndFocusFirstHex();
+    mockZoom.mockClear();
+
+    fireEvent.keyDown(window, { key: "-", ctrlKey: true });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(mockZoomOut).toHaveBeenCalledTimes(1);
+    expect(mockZoom).not.toHaveBeenCalled();
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL - 0.2, 4);
   });
 });

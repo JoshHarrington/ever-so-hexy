@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
   DEFAULT_ZOOM_LEVEL,
+  HEX_ZOOM_LEVEL,
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
 } from "../src/lib/constants";
@@ -376,5 +377,161 @@ test.describe("Scroll to zoom", () => {
     const screenAfterPinch = getScreenPoint(afterPinch, local);
     expect(Math.abs(screenAfterPinch.x - pinchCursor.x)).toBeLessThanOrEqual(2);
     expect(Math.abs(screenAfterPinch.y - pinchCursor.y)).toBeLessThanOrEqual(2);
+  });
+
+  test("scrolling out from a focused hexagon clears focus without resetting zoom", async ({
+    page,
+  }) => {
+    await waitForCanvasReady(page);
+
+    const hexes = await page.evaluate(() => {
+      const elements = Array.from(
+        document.querySelectorAll<SVGElement>("[data-hex-order]"),
+      );
+      const visible: Array<{ order: string; cx: number; cy: number }> = [];
+      for (const hex of elements) {
+        const rect = hex.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (cx > 100 && cx < 1180 && cy > 100 && cy < 620) {
+          visible.push({
+            order: hex.getAttribute("data-hex-order")!,
+            cx,
+            cy,
+          });
+        }
+      }
+      return visible;
+    });
+
+    expect(hexes.length).toBeGreaterThanOrEqual(2);
+    const target = hexes[0]!;
+    const sibling = hexes[1]!;
+    const siblingLocator = page.locator(`[data-hex-order="${sibling.order}"]`);
+
+    await page.mouse.click(target.cx, target.cy);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await waitFrames(page, 3);
+
+    const focusedState = await getCanvasState(page);
+    expect(Math.abs(focusedState.scale - HEX_ZOOM_LEVEL)).toBeLessThanOrEqual(
+      0.05,
+    );
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    // Zooming in keeps focus
+    await page.mouse.move(640, 360);
+    await wheelSteps(page, -100, 1);
+    const zoomedInState = await getCanvasState(page);
+    expect(zoomedInState.scale).toBeGreaterThan(HEX_ZOOM_LEVEL);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    // Single scroll out immediately unfocuses without resetting zoom
+    await wheelSteps(page, 100, 1);
+    await expect(page).toHaveURL(/\/$/);
+    await expect(siblingLocator).toHaveClass(/opacity-100/);
+    await expect(siblingLocator).not.toHaveClass(/opacity-50/);
+    await expect(
+      page.getByRole("button", { name: "Zoom out" }),
+    ).not.toBeVisible();
+
+    const afterOutState = await getCanvasState(page);
+    expect(afterOutState.scale).toBeGreaterThan(3.0);
+    expect(afterOutState.scale).toBeLessThan(zoomedInState.scale);
+  });
+
+  test("ctrl+wheel pinch out from a focused hexagon clears focus without resetting zoom", async ({
+    page,
+  }) => {
+    await waitForCanvasReady(page);
+
+    const hexes = await page.evaluate(() => {
+      const elements = Array.from(
+        document.querySelectorAll<SVGElement>("[data-hex-order]"),
+      );
+      const visible: Array<{ order: string; cx: number; cy: number }> = [];
+      for (const hex of elements) {
+        const rect = hex.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (cx > 100 && cx < 1180 && cy > 100 && cy < 620) {
+          visible.push({
+            order: hex.getAttribute("data-hex-order")!,
+            cx,
+            cy,
+          });
+        }
+      }
+      return visible;
+    });
+
+    expect(hexes.length).toBeGreaterThanOrEqual(2);
+    const target = hexes[0]!;
+    const sibling = hexes[1]!;
+    const siblingLocator = page.locator(`[data-hex-order="${sibling.order}"]`);
+
+    await page.mouse.click(target.cx, target.cy);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await waitFrames(page, 3);
+
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    // Pinch in keeps focus
+    await page.evaluate(() => {
+      const wrapper = document.querySelector('[data-testid="hex-wrapper"]');
+      const parent = wrapper?.parentElement;
+      if (!parent) throw new Error("Missing hex-wrapper parent");
+      parent.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaX: 0,
+          deltaY: -20,
+          ctrlKey: true,
+          clientX: 640,
+          clientY: 360,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await waitFrames(page, 2);
+
+    const zoomedInState = await getCanvasState(page);
+    expect(zoomedInState.scale).toBeGreaterThan(HEX_ZOOM_LEVEL);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+
+    // Pinch out immediately clears focus without resetting zoom
+    await page.evaluate(() => {
+      const wrapper = document.querySelector('[data-testid="hex-wrapper"]');
+      const parent = wrapper?.parentElement;
+      if (!parent) throw new Error("Missing hex-wrapper parent");
+      parent.dispatchEvent(
+        new WheelEvent("wheel", {
+          deltaX: 0,
+          deltaY: 20,
+          ctrlKey: true,
+          clientX: 640,
+          clientY: 360,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await waitFrames(page, 2);
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(siblingLocator).toHaveClass(/opacity-100/);
+    await expect(siblingLocator).not.toHaveClass(/opacity-50/);
+    await expect(
+      page.getByRole("button", { name: "Zoom out" }),
+    ).not.toBeVisible();
+
+    const afterOutState = await getCanvasState(page);
+    expect(afterOutState.scale).toBeGreaterThan(3.0);
+    expect(afterOutState.scale).toBeLessThan(zoomedInState.scale);
   });
 });

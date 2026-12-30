@@ -371,4 +371,79 @@ test.describe("Mobile pinch to zoom", () => {
       0.05,
     );
   });
+
+  test("two-finger pinch out from a focused hexagon clears focus without resetting zoom", async ({
+    page,
+  }) => {
+    await waitForMobileCanvasReady(page);
+
+    const hexes = await page.evaluate(() => {
+      const elements = Array.from(
+        document.querySelectorAll<SVGElement>("[data-hex-order]"),
+      );
+      const visible: Array<{ order: string; cx: number; cy: number }> = [];
+      for (const hex of elements) {
+        const rect = hex.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (cx > 50 && cx < 340 && cy > 120 && cy < 720) {
+          visible.push({
+            order: hex.getAttribute("data-hex-order")!,
+            cx,
+            cy,
+          });
+        }
+      }
+      return visible;
+    });
+
+    expect(hexes.length).toBeGreaterThanOrEqual(2);
+    const target = hexes[0]!;
+    const sibling = hexes[1]!;
+    const siblingLocator = page.locator(`[data-hex-order="${sibling.order}"]`);
+
+    await page.touchscreen.tap(target.cx, target.cy);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await waitFrames(page, 3);
+
+    const focusedState = await getCanvasState(page);
+    expect(
+      Math.abs(focusedState.scale - MOBILE_HEX_ZOOM_LEVEL),
+    ).toBeLessThanOrEqual(0.05);
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    // Two-finger spread (zoom in) keeps focus
+    await dispatchPinchGesture(page, {
+      startA: { x: 165, y: 422 },
+      startB: { x: 225, y: 422 },
+      endA: { x: 145, y: 422 },
+      endB: { x: 245, y: 422 },
+    });
+
+    const zoomedInState = await getCanvasState(page);
+    expect(zoomedInState.scale).toBeGreaterThan(MOBILE_HEX_ZOOM_LEVEL);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    // Two-finger pinch (zoom out) clears focus without resetting zoom
+    await dispatchPinchGesture(page, {
+      startA: { x: 145, y: 422 },
+      startB: { x: 245, y: 422 },
+      endA: { x: 160, y: 422 },
+      endB: { x: 230, y: 422 },
+    });
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(siblingLocator).toHaveClass(/opacity-100/);
+    await expect(siblingLocator).not.toHaveClass(/opacity-50/);
+    await expect(
+      page.getByRole("button", { name: "Zoom out" }),
+    ).not.toBeVisible();
+
+    const afterOutState = await getCanvasState(page);
+    expect(afterOutState.scale).toBeGreaterThan(2.0);
+    expect(afterOutState.scale).toBeLessThan(zoomedInState.scale);
+  });
 });
