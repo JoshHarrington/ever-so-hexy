@@ -1,0 +1,129 @@
+name: Smoke Tests
+
+on:
+  repository_dispatch:
+    types: [vercel.deployment.ready, vercel.deployment.promoted]
+  schedule:
+    # Twice a week: Mondays and Thursdays at 09:00 UTC
+    - cron: "0 9 * * 1,4"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Target deployment URL to smoke test"
+        required: false
+        default: "https://ever-so-hexy.vercel.app"
+        type: string
+      use_bypass:
+        description: "Send VERCEL_AUTOMATION_BYPASS_SECRET header (for protected previews)"
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  smoke:
+    name: Smoke Tests
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      statuses: write
+    steps:
+      - name: Report Vercel deployment status
+        if: github.event_name == 'repository_dispatch' && github.event.action == 'vercel.deployment.ready'
+        uses: vercel/repository-dispatch/actions/status@v1
+
+      - name: Resolve target URL and checkout ref
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          PAYLOAD_URL: ${{ github.event.client_payload.url }}
+          PAYLOAD_SHA: ${{ github.event.client_payload.git.sha }}
+          INPUT_URL: ${{ inputs.url }}
+          INPUT_BYPASS: ${{ inputs.use_bypass }}
+          DEFAULT_SHA: ${{ github.sha }}
+          BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          if [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_ACTION" = "vercel.deployment.ready" ]; then
+            URL="$PAYLOAD_URL"
+            case "$URL" in
+              http://*|https://*) ;;
+              *) URL="https://$URL" ;;
+            esac
+            USE_BYPASS="true"
+            REF="${PAYLOAD_SHA:-main}"
+          elif [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_ACTION" = "vercel.deployment.promoted" ]; then
+            URL="https://ever-so-hexy.vercel.app"
+            USE_BYPASS="false"
+            REF="${PAYLOAD_SHA:-main}"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            URL="${INPUT_URL:-https://ever-so-hexy.vercel.app}"
+            USE_BYPASS="${INPUT_BYPASS:-false}"
+            REF="$DEFAULT_SHA"
+          else
+            URL="https://ever-so-hexy.vercel.app"
+            USE_BYPASS="false"
+            REF="main"
+          fi
+
+          if [ "$USE_BYPASS" = "true" ] && [ -z "$BYPASS_SECRET" ]; then
+            echo "::error::VERCEL_AUTOMATION_BYPASS_SECRET is required for protected preview smoke tests. Add it at Settings -> Secrets and variables -> Actions -> New repository secret."
+            exit 1
+          fi
+
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "use_bypass=$USE_BYPASS" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Target: $URL (use_bypass=$USE_BYPASS, ref=$REF)"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Get Playwright version
+        id: playwright-version
+        run: echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Playwright Chromium cache
+        id: playwright-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --only-shell chromium
+
+      - name: Save Playwright Chromium cache
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+
+      - name: Run smoke tests
+        run: pnpm test:smoke
+        env:
+          SMOKE_BASE_URL: ${{ steps.target.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ steps.target.outputs.use_bypass == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: smoke-playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
