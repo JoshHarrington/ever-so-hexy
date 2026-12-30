@@ -11,6 +11,7 @@ import {
   MOBILE_HEX_ZOOM_LEVEL,
 } from "@/lib/constants";
 import type { HexWrapperSize, PublicHexSlot } from "@/lib/hex-layout";
+import { computeWheelZoomTarget, normalizeWheelDelta } from "@/lib/wheel-zoom";
 import { Badge, TextBadge } from "./Badge";
 import { HexGrid } from "./HexGrid";
 import { HexLabel } from "./HexLabel";
@@ -190,7 +191,32 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       }, 60);
     };
 
-    parent.addEventListener("wheel", panzoom.zoomWithWheel);
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const delta = normalizeWheelDelta(event);
+      if (delta === 0) return;
+
+      const parentRect = parent.getBoundingClientRect();
+      const originX = parentRect.left + parent.clientLeft + wrapper.offsetLeft;
+      const originY = parentRect.top + parent.clientTop + wrapper.offsetTop;
+
+      const target = computeWheelZoomTarget({
+        currentScale: panzoom.getScale(),
+        cursorOffset: {
+          x: event.clientX - originX,
+          y: event.clientY - originY,
+        },
+        delta,
+        ctrlKey: event.ctrlKey,
+        minScale: MIN_ZOOM_LEVEL,
+        maxScale: MAX_ZOOM_LEVEL,
+      });
+
+      if (!target) return;
+      panzoom.zoom(target.scale, { animate: false, focal: target.focal });
+    };
+
+    parent.addEventListener("wheel", onWheel, { passive: false });
     wrapper.addEventListener("panzoomzoom", onZoom);
     wrapper.addEventListener("panzoompan", onPanStart);
     wrapper.addEventListener("panzoomend", onPanEnd);
@@ -211,7 +237,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
       if (panEndTimerRef.current !== null) {
         window.clearTimeout(panEndTimerRef.current);
       }
-      parent.removeEventListener("wheel", panzoom.zoomWithWheel);
+      parent.removeEventListener("wheel", onWheel);
       wrapper.removeEventListener("panzoomzoom", onZoom);
       wrapper.removeEventListener("panzoompan", onPanStart);
       wrapper.removeEventListener("panzoomend", onPanEnd);
