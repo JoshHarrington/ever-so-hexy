@@ -22,28 +22,33 @@ class Hex < ApplicationRecord
 		end
 
 		def find_country_code
-
+			require 'ipaddr'
 			require 'net/http'
 			require 'json'
 
-			if self.ip_address == "::1"
+			return if self.ip_address.blank?
+
+			if local_ip?(self.ip_address)
 				self.update(country_code: "GB")
-
 				return
-			else
-				ip_address = self.ip_address
 			end
 
-			if ip_address.present?
-				begin
-					url = "http://api.ipapi.com/#{ip_address}?access_key=#{Rails.application.credentials.ipapi[:access_key]}"
-					uri = URI(url)
+			access_key = Rails.application.credentials.dig(:ipapi, :access_key)
+			return if access_key.blank?
 
-					response = Net::HTTP.get(uri)
-					data = JSON.parse(response)
+			url = "http://api.ipapi.com/#{self.ip_address}?access_key=#{access_key}"
+			uri = URI(url)
 
-					self.update(country_code: data['country_code'])
-				end
-			end
+			response = Net::HTTP.get(uri)
+			data = JSON.parse(response)
+
+			self.update(country_code: data['country_code'])
+		end
+
+		def local_ip?(ip)
+			parsed = IPAddr.new(ip)
+			parsed.loopback? || parsed.private?
+		rescue IPAddr::InvalidAddressError
+			false
 		end
 end

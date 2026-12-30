@@ -1,0 +1,47 @@
+FROM node:14.18.0-buster-slim AS node
+
+FROM ruby:3.0.1-slim-buster
+
+# Debian Buster is EOL — point apt to archive.debian.org
+RUN sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g; /buster-updates/d' /etc/apt/sources.list && \
+    apt-get update -o Acquire::Check-Valid-Until=false && \
+    apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      curl \
+      git \
+      liblzma-dev \
+      libpq-dev \
+      libxml2-dev \
+      libxslt1-dev \
+      patch \
+      pkg-config \
+      postgresql-client \
+      shared-mime-info \
+      zlib1g-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# Copy Node 14 and Yarn 1 from the node stage
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=node /opt /opt
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
+    YARN_DIR=$(ls -d /opt/yarn-v* | head -n 1) && \
+    ln -sf "$YARN_DIR/bin/yarn" /usr/local/bin/yarn && \
+    ln -sf "$YARN_DIR/bin/yarnpkg" /usr/local/bin/yarnpkg
+
+WORKDIR /app
+
+# Match Bundler version in Gemfile.lock (2.2.17)
+RUN gem install bundler -v 2.2.17 --no-document
+
+COPY Gemfile Gemfile.lock ./
+RUN bundle install --jobs 4 --retry 3
+
+COPY package.json yarn.lock ./
+RUN yarn install --frozen-lockfile
+
+COPY . .
+
+EXPOSE 3000
