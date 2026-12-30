@@ -19,7 +19,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium-readonly",
-      testIgnore: ["hex-editor.spec.ts", "admin.spec.ts"],
+      testIgnore: ["hex-editor.spec.ts", "admin.spec.ts", "smoke.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 720 },
