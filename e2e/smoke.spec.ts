@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
 
+const hasBypass = Boolean(process.env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim());
+
 test.describe("Deployment smoke tests (read-only)", () => {
   test("home page returns 200 with security headers and no SSO redirect", async ({
     request,
   }) => {
-    const res = await request.get("/", { maxRedirects: 0 });
+    const res = await request.get("/", { maxRedirects: hasBypass ? 2 : 0 });
     const location = res.headers()["location"] ?? "";
+    expect(new URL(res.url()).hostname).not.toBe("vercel.com");
     expect(
       res.status(),
       `Expected 200 OK from "/", received ${res.status()}${location ? ` (redirect to ${location})` : ""}`,
@@ -20,8 +23,11 @@ test.describe("Deployment smoke tests (read-only)", () => {
   test("health endpoint confirms app and database connectivity", async ({
     request,
   }) => {
-    const res = await request.get("/api/health", { maxRedirects: 0 });
+    const res = await request.get("/api/health", {
+      maxRedirects: hasBypass ? 2 : 0,
+    });
     const location = res.headers()["location"] ?? "";
+    expect(new URL(res.url()).hostname).not.toBe("vercel.com");
     expect(
       res.status(),
       `Expected 200 OK from "/api/health", received ${res.status()}${location ? ` (redirect to ${location})` : ""}`,
@@ -43,7 +49,11 @@ test.describe("Deployment smoke tests (read-only)", () => {
     });
     page.on("console", (msg) => {
       if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
+        const text = msg.text();
+        if (hasBypass && text.includes("vercel.live/_next-live/feedback/")) {
+          return;
+        }
+        consoleErrors.push(text);
       }
     });
     page.on("response", (res) => {

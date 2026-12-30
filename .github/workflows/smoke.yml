@@ -2,7 +2,7 @@ name: Smoke Tests
 
 on:
   repository_dispatch:
-    types: [vercel.deployment.ready, vercel.deployment.promoted]
+    types: [vercel.deployment.success, vercel.deployment.promoted]
   schedule:
     # Twice a week: Mondays and Thursdays at 09:00 UTC
     - cron: "0 9 * * 1,4"
@@ -29,7 +29,7 @@ jobs:
       statuses: write
     steps:
       - name: Report Vercel deployment status
-        if: github.event_name == 'repository_dispatch' && github.event.action == 'vercel.deployment.ready'
+        if: github.event_name == 'repository_dispatch' && github.event.action == 'vercel.deployment.success'
         uses: vercel/repository-dispatch/actions/status@v1
 
       - name: Resolve target URL and checkout ref
@@ -38,19 +38,25 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
           PAYLOAD_URL: ${{ github.event.client_payload.url }}
+          PAYLOAD_ENV: ${{ github.event.client_payload.environment }}
           PAYLOAD_SHA: ${{ github.event.client_payload.git.sha }}
           INPUT_URL: ${{ inputs.url }}
           INPUT_BYPASS: ${{ inputs.use_bypass }}
           DEFAULT_SHA: ${{ github.sha }}
           BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
         run: |
-          if [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_ACTION" = "vercel.deployment.ready" ]; then
-            URL="$PAYLOAD_URL"
-            case "$URL" in
-              http://*|https://*) ;;
-              *) URL="https://$URL" ;;
-            esac
-            USE_BYPASS="true"
+          if [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_ACTION" = "vercel.deployment.success" ]; then
+            if [ "$PAYLOAD_ENV" = "production" ]; then
+              URL="https://ever-so-hexy.vercel.app"
+              USE_BYPASS="false"
+            else
+              URL="$PAYLOAD_URL"
+              case "$URL" in
+                http://*|https://*) ;;
+                *) URL="https://$URL" ;;
+              esac
+              USE_BYPASS="true"
+            fi
             REF="${PAYLOAD_SHA:-main}"
           elif [ "$EVENT_NAME" = "repository_dispatch" ] && [ "$EVENT_ACTION" = "vercel.deployment.promoted" ]; then
             URL="https://ever-so-hexy.vercel.app"
