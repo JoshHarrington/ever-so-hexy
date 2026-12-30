@@ -342,6 +342,18 @@ test.describe("Mobile pinch to zoom", () => {
     expect(afterDrag.rect.left - beforeDrag.rect.left).toBeLessThan(-50);
     expect(afterDrag.rect.top - beforeDrag.rect.top).toBeLessThan(-50);
 
+    // Drag back so sparse seeded canvases (6 hexes) remain within the tap window
+    await dispatchSingleTouchDrag(
+      page,
+      { x: 160, y: 420 },
+      { x: 240, y: 500 },
+    );
+
+    const afterDragBack = await getCanvasState(page);
+    expect(afterDragBack.scale).toBeCloseTo(beforeDrag.scale, 4);
+    expect(afterDragBack.rect.left - afterDrag.rect.left).toBeGreaterThan(50);
+    expect(afterDragBack.rect.top - afterDrag.rect.top).toBeGreaterThan(50);
+
     const targetHex = await page.evaluate(() => {
       const hexes = Array.from(
         document.querySelectorAll<SVGElement>("[data-hex-order]"),
