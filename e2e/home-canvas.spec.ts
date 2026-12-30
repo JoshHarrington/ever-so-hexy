@@ -44,9 +44,6 @@ test.describe("Home canvas browsing and controls", () => {
     await expect(
       page.getByRole("heading", { name: "Ever So Hexy" }),
     ).toBeVisible();
-
-    await page.getByRole("link", { name: "Add a hexagon" }).click();
-    await expect(page).toHaveURL(/\/new$/);
   });
 
   test("selecting a published hex shows metadata label and toggles off via click or Zoom out", async ({

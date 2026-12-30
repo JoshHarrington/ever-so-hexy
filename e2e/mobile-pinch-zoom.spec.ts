@@ -161,7 +161,7 @@ async function dispatchSingleTouchDrag(
   try {
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchStart",
-      touchPoints: [{ x: start.x, y: start.y, id: 1 }],
+      touchPoints: [{ x: start.x, y: start.y, id: 0 }],
     });
 
     for (let i = 1; i <= steps; i++) {
@@ -172,11 +172,14 @@ async function dispatchSingleTouchDrag(
           {
             x: start.x + (end.x - start.x) * t,
             y: start.y + (end.y - start.y) * t,
-            id: 1,
+            id: 0,
           },
         ],
       });
     }
+
+    // Pause briefly before lifting so Chromium does not treat the drag as a fling
+    await page.waitForTimeout(30);
 
     await cdp.send("Input.dispatchTouchEvent", {
       type: "touchEnd",
@@ -186,7 +189,8 @@ async function dispatchSingleTouchDrag(
     await cdp.detach();
   }
 
-  await page.waitForTimeout(100);
+  // Allow any gesture/double-tap cooldown to expire before a subsequent tap
+  await page.waitForTimeout(350);
   await waitFrames(page, 2);
 }
 
@@ -331,28 +335,17 @@ test.describe("Mobile pinch to zoom", () => {
     await waitForMobileCanvasReady(page);
     const beforeDrag = await getCanvasState(page);
 
+    // Drag down-right so seeded canvases (6 hexes) pan into the viewport center
     await dispatchSingleTouchDrag(
       page,
-      { x: 240, y: 500 },
       { x: 160, y: 420 },
+      { x: 240, y: 500 },
     );
 
     const afterDrag = await getCanvasState(page);
     expect(afterDrag.scale).toBeCloseTo(beforeDrag.scale, 4);
-    expect(afterDrag.rect.left - beforeDrag.rect.left).toBeLessThan(-50);
-    expect(afterDrag.rect.top - beforeDrag.rect.top).toBeLessThan(-50);
-
-    // Drag back so sparse seeded canvases (6 hexes) remain within the tap window
-    await dispatchSingleTouchDrag(
-      page,
-      { x: 160, y: 420 },
-      { x: 240, y: 500 },
-    );
-
-    const afterDragBack = await getCanvasState(page);
-    expect(afterDragBack.scale).toBeCloseTo(beforeDrag.scale, 4);
-    expect(afterDragBack.rect.left - afterDrag.rect.left).toBeGreaterThan(50);
-    expect(afterDragBack.rect.top - afterDrag.rect.top).toBeGreaterThan(50);
+    expect(afterDrag.rect.left - beforeDrag.rect.left).toBeGreaterThan(50);
+    expect(afterDrag.rect.top - beforeDrag.rect.top).toBeGreaterThan(50);
 
     const targetHex = await page.evaluate(() => {
       const hexes = Array.from(
