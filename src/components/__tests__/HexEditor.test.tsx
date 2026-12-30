@@ -1,0 +1,153 @@
+import "@testing-library/jest-dom/vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDefaultTrixels } from "@/lib/trixels";
+import { HexEditor } from "../HexEditor";
+
+const mockPanzoomFactory = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock("@panzoom/panzoom", () => ({
+  default: (...args: unknown[]) => {
+    mockPanzoomFactory(...args);
+    return {
+      zoom: vi.fn(),
+      pan: vi.fn(),
+      destroy: vi.fn(),
+    };
+  },
+}));
+
+describe("HexEditor", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    mockPanzoomFactory.mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("completes draft creation and exits loading state under React StrictMode with a single POST", async () => {
+    const draftHex = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      top: 3,
+      left: 3,
+      createdAt: new Date("2026-12-30T17:00:00.000Z").toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        draftHex,
+        layers: [[draftHex]],
+        wrapperSize: { width: 12.6, height: 13.7 },
+      }),
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <React.StrictMode>
+        <HexEditor
+          initialLayers={[]}
+          initialWrapperSize={{ width: 12.6, height: 13.7 }}
+          initialDraftHex={null}
+        />
+      </React.StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("palette-picker")).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole("status", { name: "Loading hexagons" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/hexes/draft",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(mockPanzoomFactory).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        noBind: true,
+        disablePan: true,
+        disableZoom: true,
+      }),
+    );
+  });
+
+  it("paints trixels on pointer down/drag and persists changes via PATCH", async () => {
+    const draftHex = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      top: 3,
+      left: 3,
+      createdAt: new Date("2026-12-30T17:00:00.000Z").toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: "success" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <HexEditor
+        initialLayers={[[draftHex]]}
+        initialWrapperSize={{ width: 12.6, height: 13.7 }}
+        initialDraftHex={draftHex}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("palette-picker")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("palette-button--blue-500"));
+
+    const pathA1 = container.querySelector('svg#id-1 path[data-position="a1"]');
+    const pathA2 = container.querySelector('svg#id-1 path[data-position="a2"]');
+    expect(pathA1).not.toBeNull();
+    expect(pathA2).not.toBeNull();
+
+    fireEvent.pointerDown(pathA1!, { pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerMove(pathA2!, { pointerId: 1, pointerType: "mouse" });
+    fireEvent.pointerUp(pathA2!, { pointerId: 1, pointerType: "mouse" });
+
+    expect(pathA1).toHaveAttribute("fill", "#3B82F6");
+    expect(pathA2).toHaveAttribute("fill", "#3B82F6");
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/hexes/1",
+        expect.objectContaining({
+          method: "PATCH",
+        }),
+      );
+    });
+
+    const patchCall = fetchMock.mock.calls.find(
+      (call) => call[0] === "/api/hexes/1",
+    );
+    const body = JSON.parse(patchCall?.[1]?.body as string) as {
+      trixels: Record<string, string>;
+    };
+    expect(body.trixels.a1).toBe("#3B82F6");
+    expect(body.trixels.a2).toBe("#3B82F6");
+  });
+});
