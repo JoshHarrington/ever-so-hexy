@@ -355,4 +355,150 @@ describe("HomeCanvas", () => {
     expect(mockZoom).not.toHaveBeenCalled();
     expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL - 0.2, 4);
   });
+
+  it("clears focus on mobile single-finger touch drag without resetting zoom, while ignoring tiny jitter", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+    const panBeforeDrag = { ...panzoomState.pan };
+
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 300,
+    });
+
+    // Tiny jitter (< 3px) keeps focus
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 202,
+      clientY: 300,
+    });
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeInTheDocument();
+
+    // Dragging away (>= 3px) immediately clears focus while panning and keeping zoom
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 160,
+      clientY: 260,
+    });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(panzoomState.pan.x).toBeLessThan(panBeforeDrag.x);
+    expect(panzoomState.pan.y).toBeLessThan(panBeforeDrag.y);
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
+
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 160,
+      clientY: 260,
+    });
+  });
+
+  it("clears focus on mobile pure two-finger pan without resetting zoom", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+    const panBefore = { ...panzoomState.pan };
+
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 200,
+      clientY: 300,
+    });
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 2,
+      pointerType: "touch",
+      clientX: 300,
+      clientY: 300,
+    });
+
+    // Shift both fingers equally (pure pan, same finger distance)
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 190,
+      clientY: 300,
+    });
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 2,
+      pointerType: "touch",
+      clientX: 290,
+      clientY: 300,
+    });
+
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
+    expect(panzoomState.pan.x).toBeLessThan(panBefore.x);
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
+
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 1,
+      pointerType: "touch",
+      clientX: 190,
+      clientY: 300,
+    });
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 2,
+      pointerType: "touch",
+      clientX: 290,
+      clientY: 300,
+    });
+  });
+
+  it("preserves focus on desktop mouse drag while panning", async () => {
+    const { hex2, parent } = await renderAndFocusFirstHex();
+    const panBefore = { ...panzoomState.pan };
+
+    dispatchPointerEvent(parent, "pointerdown", {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 300,
+      clientY: 300,
+      button: 0,
+    });
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 220,
+      clientY: 240,
+      button: 0,
+    });
+    dispatchPointerEvent(window, "pointerup", {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 220,
+      clientY: 240,
+      button: 0,
+    });
+
+    expect(panzoomState.pan.x).toBeLessThan(panBefore.x);
+    expect(panzoomState.pan.y).toBeLessThan(panBefore.y);
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeInTheDocument();
+    expect(screen.getByText("#1")).toBeInTheDocument();
+  });
 });
