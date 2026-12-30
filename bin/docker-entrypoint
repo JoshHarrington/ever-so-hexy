@@ -1,0 +1,28 @@
+#!/bin/bash
+set -e
+
+strip_channel_binding() {
+  ruby -ruri -e '
+    uri = URI.parse(ARGV[0])
+    if uri.query
+      params = URI.decode_www_form(uri.query).reject { |k, _| k == "channel_binding" }
+      uri.query = params.empty? ? nil : URI.encode_www_form(params)
+    end
+    print uri.to_s
+  ' "$1"
+}
+
+if [ -n "$DATABASE_URL" ]; then
+  export DATABASE_URL="$(strip_channel_binding "$DATABASE_URL")"
+fi
+
+if [ -n "$DATABASE_URL_UNPOOLED" ]; then
+  export DATABASE_URL_UNPOOLED="$(strip_channel_binding "$DATABASE_URL_UNPOOLED")"
+  echo "Running database migrations (unpooled)..."
+  DATABASE_URL="$DATABASE_URL_UNPOOLED" bundle exec rails db:migrate
+elif [ -n "$DATABASE_URL" ]; then
+  echo "Running database migrations..."
+  bundle exec rails db:migrate
+fi
+
+exec "$@"
