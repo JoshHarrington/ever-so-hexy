@@ -534,4 +534,67 @@ test.describe("Scroll to zoom", () => {
     expect(afterOutState.scale).toBeGreaterThan(3.0);
     expect(afterOutState.scale).toBeLessThan(zoomedInState.scale);
   });
+
+  test("dragging away from a focused hexagon on desktop clears focus without resetting zoom", async ({
+    page,
+  }) => {
+    await waitForCanvasReady(page);
+
+    const hexes = await page.evaluate(() => {
+      const elements = Array.from(
+        document.querySelectorAll<SVGElement>("[data-hex-order]"),
+      );
+      const visible: Array<{ order: string; cx: number; cy: number }> = [];
+      for (const hex of elements) {
+        const rect = hex.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        if (cx > 100 && cx < 1180 && cy > 100 && cy < 620) {
+          visible.push({
+            order: hex.getAttribute("data-hex-order")!,
+            cx,
+            cy,
+          });
+        }
+      }
+      return visible;
+    });
+
+    expect(hexes.length).toBeGreaterThanOrEqual(2);
+    const target = hexes[0]!;
+    const sibling = hexes[1]!;
+    const siblingLocator = page.locator(`[data-hex-order="${sibling.order}"]`);
+
+    await page.mouse.click(target.cx, target.cy);
+    await expect(page).toHaveURL(new RegExp(`#${target.order}$`));
+    await waitFrames(page, 3);
+
+    const beforeDrag = await getCanvasState(page);
+    expect(Math.abs(beforeDrag.scale - HEX_ZOOM_LEVEL)).toBeLessThanOrEqual(
+      0.05,
+    );
+    await expect(siblingLocator).toHaveClass(/opacity-50/);
+    await expect(page.getByRole("button", { name: "Zoom out" })).toBeVisible();
+
+    await page.mouse.move(640, 360);
+    await page.mouse.down();
+    await page.mouse.move(480, 280, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    await waitFrames(page, 2);
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(siblingLocator).toHaveClass(/opacity-100/);
+    await expect(siblingLocator).not.toHaveClass(/opacity-50/);
+    await expect(
+      page.getByRole("button", { name: "Zoom out" }),
+    ).not.toBeVisible();
+
+    const afterDrag = await getCanvasState(page);
+    expect(afterDrag.rect.left - beforeDrag.rect.left).toBeLessThan(-50);
+    expect(afterDrag.rect.top - beforeDrag.rect.top).toBeLessThan(-50);
+    expect(Math.abs(afterDrag.scale - HEX_ZOOM_LEVEL)).toBeLessThanOrEqual(
+      0.05,
+    );
+  });
 });

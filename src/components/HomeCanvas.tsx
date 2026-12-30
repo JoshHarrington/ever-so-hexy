@@ -205,9 +205,6 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     const isExcludedTarget = (target: EventTarget | null): boolean =>
       target instanceof Element && Boolean(target.closest(".panzoom-exclude"));
 
-    const isMobileInteraction = (event: PointerEvent): boolean =>
-      event.pointerType === "touch" || window.innerWidth < MOBILE_BREAKPOINT;
-
     const onZoom = (event: Event) => {
       const detail = (event as CustomEvent<{ scale: number }>).detail;
       const isDefault =
@@ -337,7 +334,6 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           }
           panzoom.zoom(next.scale, { animate: false });
         } else if (
-          isMobileInteraction(event) &&
           pinchStartMidpoint &&
           getDistance(
             getMidpoint(pointers[0]!, pointers[1]!),
@@ -360,7 +356,7 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
           panState.hasDragged = true;
           startPan();
         }
-        if (dragDistance >= 3 && isMobileInteraction(event)) {
+        if (dragDistance >= 3) {
           unfocusHex();
         }
 

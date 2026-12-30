@@ -468,7 +468,7 @@ describe("HomeCanvas", () => {
     });
   });
 
-  it("preserves focus on desktop mouse drag while panning", async () => {
+  it("clears focus on desktop mouse drag without resetting zoom, while ignoring tiny jitter", async () => {
     const { hex2, parent } = await renderAndFocusFirstHex();
     const panBefore = { ...panzoomState.pan };
 
@@ -479,6 +479,21 @@ describe("HomeCanvas", () => {
       clientY: 300,
       button: 0,
     });
+
+    // Tiny mouse jitter (< 3px) keeps focus
+    dispatchPointerEvent(window, "pointermove", {
+      pointerId: 1,
+      pointerType: "mouse",
+      clientX: 302,
+      clientY: 300,
+      button: 0,
+    });
+    expect(window.location.hash).toBe("#1");
+    expect(hex2).toHaveClass("opacity-50");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toBeInTheDocument();
+    expect(screen.getByText("#1")).toBeInTheDocument();
+
+    // Dragging away (>= 3px) clears focus while panning and keeping zoom
     dispatchPointerEvent(window, "pointermove", {
       pointerId: 1,
       pointerType: "mouse",
@@ -494,11 +509,19 @@ describe("HomeCanvas", () => {
       button: 0,
     });
 
+    await waitFor(() => {
+      expect(window.location.hash).toBe("");
+      expect(hex2).toHaveClass("opacity-100");
+      expect(hex2).not.toHaveClass("opacity-50");
+      expect(
+        screen.queryByRole("button", { name: "Zoom out" }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText("#1")).not.toBeInTheDocument();
+    });
+
     expect(panzoomState.pan.x).toBeLessThan(panBefore.x);
     expect(panzoomState.pan.y).toBeLessThan(panBefore.y);
-    expect(window.location.hash).toBe("#1");
-    expect(hex2).toHaveClass("opacity-50");
-    expect(screen.getByRole("button", { name: "Zoom out" })).toBeInTheDocument();
-    expect(screen.getByText("#1")).toBeInTheDocument();
+    expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+    expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
   });
 });
