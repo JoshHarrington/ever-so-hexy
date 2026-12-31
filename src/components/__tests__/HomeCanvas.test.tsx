@@ -524,4 +524,27 @@ describe("HomeCanvas", () => {
     expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
     expect(panzoomState.scale).not.toBeCloseTo(DEFAULT_ZOOM_LEVEL, 1);
   });
+
+  it("renders Josh Harrington as plain text and links Sam Lester to samlester.net", async () => {
+    render(
+      <HomeCanvas
+        layers={[[sampleHex]]}
+        hexWrapperSize={{ width: 12.6, height: 13.7 }}
+      />,
+    );
+
+    await screen.findByRole("heading", { name: "Ever So Hexy" });
+
+    const joshLabel = screen.getByText("Josh Harrington");
+    expect(joshLabel).toBeInTheDocument();
+    expect(joshLabel.closest("a")).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: /Josh Harrington/i }),
+    ).not.toBeInTheDocument();
+
+    const samLink = screen.getByRole("link", { name: "Sam Lester" });
+    expect(samLink).toHaveAttribute("href", "https://www.samlester.net/");
+    expect(samLink).toHaveAttribute("target", "_blank");
+    expect(samLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
 });
