@@ -17,6 +17,8 @@ import {
   HEX_REVEAL_ANIMATION_MS,
   HEX_SYNC_IDLE_THRESHOLD_MS,
   HEX_SYNC_VISIBILITY_MIN_GAP_MS,
+  HEX_VIEWED_MIN_ZOOM_RATIO,
+  isHexViewedInViewport,
 } from "@/lib/hex-sync";
 import {
   computePinchTransform,
@@ -31,7 +33,7 @@ import { Badge, TextBadge } from "./Badge";
 import { HexGrid } from "./HexGrid";
 import { HexLabel } from "./HexLabel";
 import { HexWrapper } from "./HexWrapper";
-import { Cross, Info, Plus, ZoomOut } from "./Icons";
+import { Cross, Hexagon, Info, Plus, ZoomOut } from "./Icons";
 import { LoadingHex } from "./LoadingHex";
 import { Tooltip } from "./Tooltip";
 
@@ -69,6 +71,8 @@ export function HomeCanvas({
     wrapperSize: HexWrapperSize;
   } | null>(null);
   const revealTimersRef = useRef<Set<number>>(new Set());
+  const newPublishedOrdersRef = useRef<number[]>([]);
+  const viewedCheckRafRef = useRef<number | null>(null);
 
   const [layers, setLayers] = useState<PublicHexSlot[][]>(initialLayers);
   const [hexWrapperSize, setHexWrapperSize] = useState<HexWrapperSize>(
@@ -120,8 +124,69 @@ export function HomeCanvas({
         window.clearTimeout(timer);
       }
       timers.clear();
+      if (viewedCheckRafRef.current !== null) {
+        window.cancelAnimationFrame(viewedCheckRafRef.current);
+        viewedCheckRafRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    newPublishedOrdersRef.current = newPublishedOrders;
+  }, [newPublishedOrders]);
+
+  const checkViewedNewHexes = useCallback(() => {
+    const unreadOrders = newPublishedOrdersRef.current;
+    if (unreadOrders.length === 0) return;
+
+    const panzoom = panzoomRef.current;
+    if (!panzoom) return;
+
+    const scale = panzoom.getScale();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const targetZoom =
+      viewport.width < MOBILE_BREAKPOINT
+        ? MOBILE_HEX_ZOOM_LEVEL
+        : HEX_ZOOM_LEVEL;
+
+    if (scale < targetZoom * HEX_VIEWED_MIN_ZOOM_RATIO) return;
+
+    const viewedOrders = new Set<number>();
+    for (const order of unreadOrders) {
+      const hexEl = document.getElementById(`id-${order}`);
+      if (!hexEl) continue;
+      if (
+        isHexViewedInViewport({
+          hexRect: hexEl.getBoundingClientRect(),
+          viewport,
+          scale,
+          targetZoom,
+        })
+      ) {
+        viewedOrders.add(order);
+      }
+    }
+
+    if (viewedOrders.size === 0) return;
+    setNewPublishedOrders((prev) =>
+      prev.filter((order) => !viewedOrders.has(order)),
+    );
+  }, []);
+
+  const scheduleCheckViewedNewHexes = useCallback(() => {
+    if (newPublishedOrdersRef.current.length === 0) return;
+    if (viewedCheckRafRef.current !== null) return;
+    viewedCheckRafRef.current = window.requestAnimationFrame(() => {
+      viewedCheckRafRef.current = null;
+      checkViewedNewHexes();
+    });
+  }, [checkViewedNewHexes]);
+
+  useEffect(() => {
+    if (newPublishedOrders.length > 0) {
+      scheduleCheckViewedNewHexes();
+    }
+  }, [newPublishedOrders, scheduleCheckViewedNewHexes]);
 
   const hexByOrder = useMemo(() => {
     const map = new Map<number, NonEmptyHexSlot>();
@@ -488,6 +553,7 @@ export function HomeCanvas({
           unfocusHex();
         }
         panzoom.pan(next.x, next.y, { animate: false });
+        scheduleCheckViewedNewHexes();
         return;
       }
 
@@ -509,6 +575,7 @@ export function HomeCanvas({
         panzoom.pan(panState.origX + dx / scale, panState.origY + dy / scale, {
           animate: false,
         });
+        scheduleCheckViewedNewHexes();
       }
     };
 
@@ -581,6 +648,11 @@ export function HomeCanvas({
         unfocusHex();
       }
       panzoom.zoom(target.scale, { animate: false, focal: target.focal });
+      scheduleCheckViewedNewHexes();
+    };
+
+    const onZoomOrPan = () => {
+      scheduleCheckViewedNewHexes();
     };
 
     parent.addEventListener("wheel", onWheel, { passive: false });
@@ -588,6 +660,8 @@ export function HomeCanvas({
     parent.addEventListener("gesturestart", onGesture, { passive: false });
     parent.addEventListener("gesturechange", onGesture, { passive: false });
     wrapper.addEventListener("panzoomzoom", onZoom);
+    wrapper.addEventListener("panzoomzoom", onZoomOrPan);
+    wrapper.addEventListener("panzoompan", onZoomOrPan);
     window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerEnd, { passive: true });
     window.addEventListener("pointercancel", onPointerEnd, { passive: true });
@@ -615,6 +689,8 @@ export function HomeCanvas({
       parent.removeEventListener("gesturestart", onGesture);
       parent.removeEventListener("gesturechange", onGesture);
       wrapper.removeEventListener("panzoomzoom", onZoom);
+      wrapper.removeEventListener("panzoomzoom", onZoomOrPan);
+      wrapper.removeEventListener("panzoompan", onZoomOrPan);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerEnd);
       window.removeEventListener("pointercancel", onPointerEnd);
@@ -623,7 +699,7 @@ export function HomeCanvas({
       panzoom.destroy();
       panzoomRef.current = null;
     };
-  }, [centerOnHex, resetView, unfocusHex]);
+  }, [centerOnHex, resetView, scheduleCheckViewedNewHexes, unfocusHex]);
 
   // Re-center whenever focused hex changes
   useEffect(() => {
@@ -667,8 +743,10 @@ export function HomeCanvas({
         if (event.key === "-") {
           unfocusHex();
           panzoom.zoomOut();
+          scheduleCheckViewedNewHexes();
         } else if (event.key === "=") {
           panzoom.zoomIn();
+          scheduleCheckViewedNewHexes();
         } else if (event.key === "0") {
           clearFocusedHex();
         }
@@ -679,7 +757,7 @@ export function HomeCanvas({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [clearFocusedHex, unfocusHex]);
+  }, [clearFocusedHex, scheduleCheckViewedNewHexes, unfocusHex]);
 
   // Smart CDN-cached ETag polling for live board updates
   useEffect(() => {
@@ -837,6 +915,40 @@ export function HomeCanvas({
 
   const latestNewPublishedOrder =
     newPublishedOrders[newPublishedOrders.length - 1];
+  const isMobile = windowSize !== null && windowSize.width < MOBILE_BREAKPOINT;
+  const newHexCount = newPublishedOrders.length;
+  const newHexLabel =
+    latestNewPublishedOrder !== undefined
+      ? newHexCount === 1
+        ? "New hexagon"
+        : "New hexagons"
+      : null;
+
+  const showInMobileToolbar =
+    isReady && isMobile && !infoBlockShown && newHexLabel !== null;
+  const showFloatingTopRight =
+    isReady && (!isMobile || infoBlockShown) && newHexLabel !== null;
+
+  const renderNewHexBadge = (align: "center" | "end") => (
+    <Tooltip
+      content={newHexLabel!}
+      placement="bottom"
+      align={align}
+      className="panzoom-exclude"
+    >
+      <Badge
+        ariaLabel={newHexLabel!}
+        onClick={handleViewNewHex}
+        className="relative"
+      >
+        <Hexagon className="h-6 w-6" />
+        <span
+          aria-hidden="true"
+          className="absolute top-0.5 right-0.5 h-3 w-3 rounded-full bg-teal-500 ring-2 ring-white"
+        />
+      </Badge>
+    </Tooltip>
+  );
 
   return (
     <main className="relative h-screen w-full overflow-hidden">
@@ -861,39 +973,15 @@ export function HomeCanvas({
         />
       </HexWrapper>
 
-      {isReady && latestNewPublishedOrder !== undefined ? (
-        <div
-          role="status"
-          aria-live="polite"
-          className={[
-            "panzoom-exclude fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-white py-1.5 pl-3.5 pr-1.5 text-sm font-bold text-slate-800 shadow sm:top-6",
-            infoBlockShown ? "top-6" : "top-20",
-          ].join(" ")}
-        >
-          <button
-            type="button"
-            onClick={handleViewNewHex}
-            className="inline-flex cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent px-1 py-1 text-slate-800 transition hover:text-teal-700 focus-visible:outline-none focus-visible:ring focus-visible:ring-teal-500/50"
-          >
-            <span
-              className="h-2 w-2 rounded-full bg-teal-500"
-              aria-hidden="true"
-            />
-            <span>
-              {newPublishedOrders.length === 1
-                ? `New hexagon #${latestNewPublishedOrder}`
-                : `${newPublishedOrders.length} new hexagons`}
-            </span>
-            <span className="text-teal-600">View</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Dismiss new hexagon notification"
-            onClick={() => setNewPublishedOrders([])}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring focus-visible:ring-teal-500/50"
-          >
-            <Cross className="h-4 w-4" />
-          </button>
+      {isReady && newHexLabel !== null ? (
+        <div role="status" aria-live="polite" className="sr-only">
+          {newHexLabel}
+        </div>
+      ) : null}
+
+      {showFloatingTopRight ? (
+        <div className="pointer-events-none fixed top-0 right-0 z-20 p-6 sm:p-8">
+          {renderNewHexBadge("end")}
         </div>
       ) : null}
 
@@ -989,6 +1077,7 @@ export function HomeCanvas({
           ) : null}
           <HexLabel focusedHexInfo={focusedHexInfo} />
           <div className="ml-auto flex gap-x-4">
+            {showInMobileToolbar ? renderNewHexBadge("center") : null}
             <Tooltip
               content="Create Hexagon"
               placement="bottom"

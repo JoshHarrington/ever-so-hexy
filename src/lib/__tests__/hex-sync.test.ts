@@ -6,6 +6,7 @@ import {
   HEX_SYNC_ACTIVE_INTERVAL_MS,
   HEX_SYNC_IDLE_INTERVAL_MS,
   HEX_SYNC_MAX_BACKOFF_MS,
+  isHexViewedInViewport,
 } from "@/lib/hex-sync";
 import { createDefaultTrixels } from "@/lib/trixels";
 
@@ -113,5 +114,92 @@ describe("getNextSyncDelayMs", () => {
         consecutiveErrors: 5,
       }),
     ).toBe(HEX_SYNC_MAX_BACKOFF_MS);
+  });
+});
+
+describe("isHexViewedInViewport", () => {
+  const makeRect = (left: number, top: number, width: number, height: number) => ({
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+  });
+
+  it("returns true for centered focused view on desktop and mobile", () => {
+    // Desktop: 1280x720, targetZoom = 4
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(430, 110, 420, 490),
+        viewport: { width: 1280, height: 720 },
+        scale: 4,
+        targetZoom: 4,
+      }),
+    ).toBe(true);
+
+    // Mobile: 390x844, targetZoom = 3
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(35, 232, 320, 380),
+        viewport: { width: 390, height: 844 },
+        scale: 3,
+        targetZoom: 3,
+      }),
+    ).toBe(true);
+  });
+
+  it("returns true when manually zoomed to >= 75% and slightly off-center", () => {
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(600, 180, 320, 370),
+        viewport: { width: 1280, height: 720 },
+        scale: 3.1,
+        targetZoom: 4,
+      }),
+    ).toBe(true);
+  });
+
+  it("returns true when zoomed past viewport width (5x on mobile)", () => {
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(-70, 80, 530, 620),
+        viewport: { width: 390, height: 844 },
+        scale: 5,
+        targetZoom: 3,
+      }),
+    ).toBe(true);
+  });
+
+  it("returns false when zoomed out, off-center, or rect is zero-sized", () => {
+    // Too zoomed out (< 75% of targetZoom)
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(540, 260, 200, 220),
+        viewport: { width: 1280, height: 720 },
+        scale: 2.5,
+        targetZoom: 4,
+      }),
+    ).toBe(false);
+
+    // Off-center near edge
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(950, 150, 420, 490),
+        viewport: { width: 1280, height: 720 },
+        scale: 4,
+        targetZoom: 4,
+      }),
+    ).toBe(false);
+
+    // Zero-sized rect (e.g. unmocked jsdom layout)
+    expect(
+      isHexViewedInViewport({
+        hexRect: makeRect(0, 0, 0, 0),
+        viewport: { width: 1280, height: 720 },
+        scale: 4,
+        targetZoom: 4,
+      }),
+    ).toBe(false);
   });
 });

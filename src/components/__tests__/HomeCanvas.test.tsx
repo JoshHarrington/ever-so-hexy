@@ -673,17 +673,37 @@ describe("HomeCanvas", () => {
       expect(mockZoom).not.toHaveBeenCalled();
       expect(mockPan).not.toHaveBeenCalled();
 
-      const pillButton = screen.getByRole("button", {
-        name: /New hexagon #3/i,
+      const badgeButton = screen.getByRole("button", {
+        name: "New hexagon",
       });
-      expect(pillButton).toBeInTheDocument();
+      expect(badgeButton).toBeInTheDocument();
+      expect(badgeButton).toHaveTextContent("");
+      expect(
+        badgeButton.querySelector('span[aria-hidden="true"]'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("View")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: "Dismiss new hexagon notification",
+        }),
+      ).not.toBeInTheDocument();
+      const tooltip = badgeButton.parentElement?.querySelector(
+        '[role="tooltip"]',
+      );
+      expect(tooltip).toHaveTextContent("New hexagon");
+      expect(tooltip).toHaveClass("top-full", "right-0");
+      expect(badgeButton.parentElement?.parentElement).toHaveClass(
+        "fixed",
+        "top-0",
+        "right-0",
+      );
 
-      fireEvent.click(pillButton);
+      fireEvent.click(badgeButton);
       await flushSync(50);
 
       expect(window.location.hash).toBe("#3");
       expect(
-        screen.queryByRole("button", { name: /New hexagon #3/i }),
+        screen.queryByRole("button", { name: "New hexagon" }),
       ).not.toBeInTheDocument();
     });
 
@@ -744,7 +764,7 @@ describe("HomeCanvas", () => {
         container.querySelector('svg#id-3 path[fill="#FB7185"]'),
       ).not.toBeNull();
       expect(
-        screen.getByRole("button", { name: /New hexagon #3/i }),
+        screen.getByRole("button", { name: "New hexagon" }),
       ).toBeInTheDocument();
     });
 
@@ -821,6 +841,317 @@ describe("HomeCanvas", () => {
       await flushSync(HEX_SYNC_VISIBILITY_MIN_GAP_MS > 0 ? 10 : 0);
 
       expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("renders a compact circular badge in the mobile top bar instead of the desktop pill", async () => {
+      const originalInnerWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 390,
+      });
+
+      try {
+        const thirdTrixels = createDefaultTrixels();
+        thirdTrixels.a1 = "#3B82F6";
+        const thirdHex = {
+          empty: false as const,
+          order: 3,
+          draft: false,
+          top: 9,
+          left: 6.5,
+          createdAt: new Date("2026-12-30T17:10:00.000Z").toISOString(),
+          countryCode: "DE",
+          trixels: thirdTrixels,
+        };
+
+        mockFetch.mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              layers: [[sampleHex, secondHex, thirdHex]],
+              wrapperSize: { width: 20, height: 19.7 },
+              etag: '"etag-v2"',
+            }),
+            {
+              status: 200,
+              headers: {
+                "Content-Type": "application/json",
+                ETag: '"etag-v2"',
+              },
+            },
+          ),
+        );
+
+        render(
+          <HomeCanvas
+            layers={[[sampleHex, secondHex]]}
+            hexWrapperSize={{ width: 20, height: 13.7 }}
+            initialEtag='"etag-v1"'
+          />,
+        );
+
+        await flushSync(50);
+        fireEvent.click(screen.getByRole("button", { name: "Hide info" }));
+        await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+        const badgeButton = screen.getByRole("button", {
+          name: "New hexagon",
+        });
+        expect(badgeButton).toBeInTheDocument();
+        expect(badgeButton).toHaveTextContent("");
+        expect(
+          badgeButton.querySelector('span[aria-hidden="true"]'),
+        ).toBeInTheDocument();
+        expect(screen.queryByText("View")).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole("button", {
+            name: "Dismiss new hexagon notification",
+          }),
+        ).not.toBeInTheDocument();
+
+        const createLink = screen.getByRole("link", { name: "Create Hexagon" });
+        const showInfoButton = screen.getByRole("button", {
+          name: "Show info",
+        });
+        expect(badgeButton.parentElement?.parentElement).toBe(
+          createLink.parentElement?.parentElement,
+        );
+        expect(badgeButton.parentElement?.parentElement).toBe(
+          showInfoButton.parentElement?.parentElement,
+        );
+
+        fireEvent.click(badgeButton);
+        await flushSync(50);
+
+        expect(window.location.hash).toBe("#3");
+        expect(
+          screen.queryByRole("button", { name: "New hexagon" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: originalInnerWidth,
+        });
+      }
+    });
+
+    it("auto-dismisses notification when user pans and zooms onto the new hex (desktop)", async () => {
+      const originalInnerWidth = window.innerWidth;
+      const originalInnerHeight = window.innerHeight;
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 1280,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: 720,
+      });
+
+      const thirdTrixels = createDefaultTrixels();
+      thirdTrixels.a1 = "#3B82F6";
+      const thirdHex = {
+        empty: false as const,
+        order: 3,
+        draft: false,
+        top: 9,
+        left: 6.5,
+        createdAt: new Date("2026-12-30T17:10:00.000Z").toISOString(),
+        countryCode: "DE",
+        trixels: thirdTrixels,
+      };
+
+      mockFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            layers: [[sampleHex, secondHex, thirdHex]],
+            wrapperSize: { width: 20, height: 19.7 },
+            etag: '"etag-v2"',
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              ETag: '"etag-v2"',
+            },
+          },
+        ),
+      );
+
+      try {
+        const { container } = render(
+          <HomeCanvas
+            layers={[[sampleHex, secondHex]]}
+            hexWrapperSize={{ width: 20, height: 13.7 }}
+            initialEtag='"etag-v1"'
+          />,
+        );
+
+        await flushSync(50);
+        await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+        const hex3 = container.querySelector("svg#id-3")!;
+        expect(hex3).not.toBeNull();
+        expect(
+          screen.getByRole("button", { name: "New hexagon" }),
+        ).toBeInTheDocument();
+
+        // Zoomed in, but hex #3 is off-center -> notification stays
+        panzoomState.scale = HEX_ZOOM_LEVEL;
+        vi.spyOn(hex3, "getBoundingClientRect").mockReturnValue({
+          left: 950,
+          top: 150,
+          right: 1370,
+          bottom: 640,
+          width: 420,
+          height: 490,
+          x: 950,
+          y: 150,
+          toJSON: () => ({}),
+        });
+        const wrapper = container.querySelector('[data-testid="hex-wrapper"]')!;
+        act(() => {
+          wrapper.dispatchEvent(new Event("panzoompan"));
+        });
+        await flushSync(50);
+        expect(
+          screen.getByRole("button", { name: "New hexagon" }),
+        ).toBeInTheDocument();
+
+        // Pan onto hex #3 (centered at >= 75% of target zoom) -> auto-dismisses
+        panzoomState.scale = HEX_ZOOM_LEVEL * 0.8;
+        vi.spyOn(hex3, "getBoundingClientRect").mockReturnValue({
+          left: 430,
+          top: 110,
+          right: 850,
+          bottom: 600,
+          width: 420,
+          height: 490,
+          x: 430,
+          y: 110,
+          toJSON: () => ({}),
+        });
+        act(() => {
+          wrapper.dispatchEvent(new Event("panzoompan"));
+        });
+        await flushSync(50);
+
+        expect(
+          screen.queryByRole("button", { name: "New hexagon" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: originalInnerWidth,
+        });
+        Object.defineProperty(window, "innerHeight", {
+          configurable: true,
+          writable: true,
+          value: originalInnerHeight,
+        });
+      }
+    });
+
+    it("auto-dismisses notification when user zooms onto the new hex on mobile", async () => {
+      const originalInnerWidth = window.innerWidth;
+      const originalInnerHeight = window.innerHeight;
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 390,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: 844,
+      });
+
+      const thirdTrixels = createDefaultTrixels();
+      thirdTrixels.a1 = "#3B82F6";
+      const thirdHex = {
+        empty: false as const,
+        order: 3,
+        draft: false,
+        top: 9,
+        left: 6.5,
+        createdAt: new Date("2026-12-30T17:10:00.000Z").toISOString(),
+        countryCode: "DE",
+        trixels: thirdTrixels,
+      };
+
+      mockFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            layers: [[sampleHex, secondHex, thirdHex]],
+            wrapperSize: { width: 20, height: 19.7 },
+            etag: '"etag-v2"',
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              ETag: '"etag-v2"',
+            },
+          },
+        ),
+      );
+
+      try {
+        const { container } = render(
+          <HomeCanvas
+            layers={[[sampleHex, secondHex]]}
+            hexWrapperSize={{ width: 20, height: 13.7 }}
+            initialEtag='"etag-v1"'
+          />,
+        );
+
+        await flushSync(50);
+        await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+        const hex3 = container.querySelector("svg#id-3")!;
+        expect(
+          screen.getByRole("button", { name: "New hexagon" }),
+        ).toBeInTheDocument();
+
+        // Mobile targetZoom is 3 -> scale 2.3 (>= 75%) centered dismisses badge
+        panzoomState.scale = 2.3;
+        vi.spyOn(hex3, "getBoundingClientRect").mockReturnValue({
+          left: 35,
+          top: 232,
+          right: 355,
+          bottom: 612,
+          width: 320,
+          height: 380,
+          x: 35,
+          y: 232,
+          toJSON: () => ({}),
+        });
+        const wrapper = container.querySelector('[data-testid="hex-wrapper"]')!;
+        act(() => {
+          wrapper.dispatchEvent(
+            new CustomEvent("panzoomzoom", { detail: { scale: 2.3 } }),
+          );
+        });
+        await flushSync(50);
+
+        expect(
+          screen.queryByRole("button", { name: "New hexagon" }),
+        ).not.toBeInTheDocument();
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          configurable: true,
+          writable: true,
+          value: originalInnerWidth,
+        });
+        Object.defineProperty(window, "innerHeight", {
+          configurable: true,
+          writable: true,
+          value: originalInnerHeight,
+        });
+      }
     });
   });
 });
