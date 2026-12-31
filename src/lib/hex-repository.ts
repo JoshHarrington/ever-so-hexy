@@ -34,7 +34,10 @@ export const getCachedHexesOrdered = unstable_cache(
   ["all-hexes-ordered"],
   {
     tags: [HEXES_CACHE_TAG],
-    revalidate: 60,
+    // Rely on on-demand revalidateTag(HEXES_CACHE_TAG, { expire: 0 }) from all
+    // public-visible writes (draft create, publish, draft delete, admin delete,
+    // and cleanup routes) so polling never wakes Neon Postgres when idle.
+    revalidate: false,
   },
 );
 

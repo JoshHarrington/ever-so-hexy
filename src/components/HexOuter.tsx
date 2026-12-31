@@ -3,6 +3,7 @@ import { forwardRef, memo, type MouseEventHandler, type ReactNode } from "react"
 interface HexOuterProps {
   className?: string;
   focusedHexOrder: number | null;
+  isNewlyRevealed?: boolean;
   onClick?: MouseEventHandler<SVGSVGElement>;
   order: number;
   newHexPage?: boolean;
@@ -18,6 +19,7 @@ export const HexOuter = memo(
     {
       className,
       focusedHexOrder,
+      isNewlyRevealed = false,
       onClick,
       order,
       newHexPage = false,
@@ -61,7 +63,9 @@ export const HexOuter = memo(
         onClick={onClick}
         ref={ref}
       >
-        {children}
+        <g className={isNewlyRevealed ? "animate-hex-reveal" : undefined}>
+          {children}
+        </g>
       </svg>
     );
   }),

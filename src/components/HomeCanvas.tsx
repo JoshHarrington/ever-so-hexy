@@ -12,6 +12,13 @@ import {
 } from "@/lib/constants";
 import type { HexWrapperSize, PublicHexSlot } from "@/lib/hex-layout";
 import {
+  diffPublicHexLayers,
+  getNextSyncDelayMs,
+  HEX_REVEAL_ANIMATION_MS,
+  HEX_SYNC_IDLE_THRESHOLD_MS,
+  HEX_SYNC_VISIBILITY_MIN_GAP_MS,
+} from "@/lib/hex-sync";
+import {
   computePinchTransform,
   createPinchAnchor,
   getDistance,
@@ -33,6 +40,7 @@ type NonEmptyHexSlot = Exclude<PublicHexSlot, { empty: true }>;
 interface HomeCanvasProps {
   layers: PublicHexSlot[][];
   hexWrapperSize: HexWrapperSize;
+  initialEtag?: string;
 }
 
 function parseHashOrder(): number | null {
@@ -43,14 +51,33 @@ function parseHashOrder(): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
+export function HomeCanvas({
+  layers: initialLayers,
+  hexWrapperSize: initialHexWrapperSize,
+  initialEtag,
+}: HomeCanvasProps) {
   const hexWrapperRef = useRef<HTMLDivElement | null>(null);
   const focusedHexRef = useRef<SVGSVGElement | null>(null);
   const panzoomRef = useRef<PanzoomObject | null>(null);
   const panEndTimerRef = useRef<number | null>(null);
   const isPanningRef = useRef(false);
   const focusedHexOrderRef = useRef<number | null>(null);
+  const layersRef = useRef<PublicHexSlot[][]>(initialLayers);
+  const etagRef = useRef<string | null>(initialEtag ?? null);
+  const pendingBoardUpdateRef = useRef<{
+    layers: PublicHexSlot[][];
+    wrapperSize: HexWrapperSize;
+  } | null>(null);
+  const revealTimersRef = useRef<Set<number>>(new Set());
 
+  const [layers, setLayers] = useState<PublicHexSlot[][]>(initialLayers);
+  const [hexWrapperSize, setHexWrapperSize] = useState<HexWrapperSize>(
+    initialHexWrapperSize,
+  );
+  const [recentHexOrders, setRecentHexOrders] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const [newPublishedOrders, setNewPublishedOrders] = useState<number[]>([]);
   const [focusedHexOrder, setFocusedHexOrder] = useState<number | null>(null);
   const [moreInfoShown, setMoreInfoShown] = useState(false);
   const [infoBlockShown, setInfoBlockShown] = useState(true);
@@ -61,6 +88,40 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     width: number;
     height: number;
   } | null>(null);
+
+  const [prevInitialLayers, setPrevInitialLayers] = useState(initialLayers);
+  const [prevInitialHexWrapperSize, setPrevInitialHexWrapperSize] = useState(
+    initialHexWrapperSize,
+  );
+  if (
+    prevInitialLayers !== initialLayers ||
+    prevInitialHexWrapperSize !== initialHexWrapperSize
+  ) {
+    setPrevInitialLayers(initialLayers);
+    setPrevInitialHexWrapperSize(initialHexWrapperSize);
+    setLayers(initialLayers);
+    setHexWrapperSize(initialHexWrapperSize);
+  }
+
+  useEffect(() => {
+    layersRef.current = layers;
+  }, [layers]);
+
+  useEffect(() => {
+    if (initialEtag !== undefined) {
+      etagRef.current = initialEtag;
+    }
+  }, [initialEtag]);
+
+  useEffect(() => {
+    const timers = revealTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
 
   const hexByOrder = useMemo(() => {
     const map = new Map<number, NonEmptyHexSlot>();
@@ -158,9 +219,84 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     resetView();
   }, [resetView, unfocusHex]);
 
+  const applyBoardUpdate = useCallback(
+    (nextLayers: PublicHexSlot[][], nextWrapperSize: HexWrapperSize) => {
+      const diff = diffPublicHexLayers(layersRef.current, nextLayers);
+      layersRef.current = nextLayers;
+      setLayers(nextLayers);
+      setHexWrapperSize(nextWrapperSize);
+
+      if (
+        focusedHexOrderRef.current !== null &&
+        diff.removedOrders.includes(focusedHexOrderRef.current)
+      ) {
+        unfocusHex();
+      }
+
+      if (diff.revealedOrders.length > 0) {
+        const revealed = diff.revealedOrders;
+        setRecentHexOrders((prev) => {
+          const next = new Set(prev);
+          for (const order of revealed) {
+            next.add(order);
+          }
+          return next;
+        });
+
+        const timer = window.setTimeout(() => {
+          revealTimersRef.current.delete(timer);
+          setRecentHexOrders((prev) => {
+            if (prev.size === 0) return prev;
+            const next = new Set(prev);
+            let changed = false;
+            for (const order of revealed) {
+              if (next.delete(order)) {
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }, HEX_REVEAL_ANIMATION_MS);
+        revealTimersRef.current.add(timer);
+      }
+
+      if (
+        diff.removedOrders.length > 0 ||
+        diff.newlyPublishedOrders.length > 0
+      ) {
+        const removedSet = new Set(diff.removedOrders);
+        setNewPublishedOrders((prev) => {
+          const filtered = prev.filter((order) => !removedSet.has(order));
+          const existing = new Set(filtered);
+          const next = [...filtered];
+          for (const order of diff.newlyPublishedOrders) {
+            if (!existing.has(order) && order !== focusedHexOrderRef.current) {
+              existing.add(order);
+              next.push(order);
+            }
+          }
+          return next;
+        });
+      }
+    },
+    [unfocusHex],
+  );
+
+  // Flush any deferred board update once panning/pinching finishes
+  useEffect(() => {
+    if (currentlyPanning || !pendingBoardUpdateRef.current) return;
+    const pending = pendingBoardUpdateRef.current;
+    pendingBoardUpdateRef.current = null;
+    applyBoardUpdate(pending.layers, pending.wrapperSize);
+  }, [applyBoardUpdate, currentlyPanning]);
+
   const handleSelectHex = useCallback(
     (order: number) => {
       if (isPanningRef.current) return;
+
+      setNewPublishedOrders((prev) =>
+        prev.includes(order) ? prev.filter((item) => item !== order) : prev,
+      );
 
       if (focusedHexOrder === order) {
         clearFocusedHex();
@@ -174,6 +310,15 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     },
     [clearFocusedHex, focusedHexOrder],
   );
+
+  const handleViewNewHex = useCallback(() => {
+    const latestOrder = newPublishedOrders[newPublishedOrders.length - 1];
+    if (latestOrder === undefined) return;
+    setNewPublishedOrders([]);
+    if (focusedHexOrder !== latestOrder) {
+      handleSelectHex(latestOrder);
+    }
+  }, [focusedHexOrder, handleSelectHex, newPublishedOrders]);
 
   // Sync window size and initialize single Panzoom instance
   useEffect(() => {
@@ -536,6 +681,163 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [clearFocusedHex, unfocusHex]);
 
+  // Smart CDN-cached ETag polling for live board updates
+  useEffect(() => {
+    let mounted = true;
+    let inFlight = false;
+    let lastActivityAt = Date.now();
+    let lastSyncAt = Date.now();
+    let consecutiveErrors = 0;
+    let timeoutId: number | null = null;
+    const abortController = new AbortController();
+
+    const clearScheduledPoll = () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+
+    const scheduleNextPoll = (overrideDelayMs?: number) => {
+      clearScheduledPoll();
+      if (!mounted) return;
+      const isVisible = document.visibilityState !== "hidden";
+      const isIdle = Date.now() - lastActivityAt >= HEX_SYNC_IDLE_THRESHOLD_MS;
+      const delay =
+        overrideDelayMs ??
+        getNextSyncDelayMs({ isVisible, isIdle, consecutiveErrors });
+      if (delay === null) return;
+      timeoutId = window.setTimeout(() => {
+        timeoutId = null;
+        void syncNow();
+      }, delay);
+    };
+
+    const syncNow = async () => {
+      if (!mounted || inFlight || document.visibilityState === "hidden") return;
+      inFlight = true;
+      clearScheduledPoll();
+
+      try {
+        const headers: Record<string, string> = {
+          Accept: "application/json",
+        };
+        if (etagRef.current) {
+          headers["If-None-Match"] = etagRef.current;
+        }
+
+        const response = await fetch("/api/hexes", {
+          method: "GET",
+          cache: "no-store",
+          signal: abortController.signal,
+          headers,
+        });
+
+        if (!mounted) return;
+
+        if (response.status === 304) {
+          const responseEtag = response.headers.get("etag");
+          if (responseEtag) {
+            etagRef.current = responseEtag;
+          }
+          consecutiveErrors = 0;
+          lastSyncAt = Date.now();
+          return;
+        }
+
+        if (!response.ok) {
+          consecutiveErrors += 1;
+          return;
+        }
+
+        const data = (await response.json()) as {
+          layers?: PublicHexSlot[][];
+          wrapperSize?: HexWrapperSize;
+          etag?: string;
+        };
+
+        if (!mounted) return;
+
+        const nextEtag = response.headers.get("etag") ?? data?.etag;
+        if (nextEtag) {
+          etagRef.current = nextEtag;
+        }
+
+        consecutiveErrors = 0;
+        lastSyncAt = Date.now();
+
+        if (Array.isArray(data?.layers) && data?.wrapperSize) {
+          if (isPanningRef.current) {
+            pendingBoardUpdateRef.current = {
+              layers: data.layers,
+              wrapperSize: data.wrapperSize,
+            };
+          } else {
+            applyBoardUpdate(data.layers, data.wrapperSize);
+          }
+        }
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        consecutiveErrors += 1;
+      } finally {
+        inFlight = false;
+        if (mounted) {
+          scheduleNextPoll();
+        }
+      }
+    };
+
+    const onActivity = () => {
+      const wasIdle = Date.now() - lastActivityAt >= HEX_SYNC_IDLE_THRESHOLD_MS;
+      lastActivityAt = Date.now();
+      if (wasIdle && !inFlight && document.visibilityState !== "hidden") {
+        scheduleNextPoll();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        clearScheduledPoll();
+        return;
+      }
+
+      if (Date.now() - lastSyncAt >= HEX_SYNC_VISIBILITY_MIN_GAP_MS) {
+        void syncNow();
+      } else {
+        scheduleNextPoll();
+      }
+    };
+
+    const activityEvents = [
+      "pointerdown",
+      "wheel",
+      "keydown",
+      "touchstart",
+    ] as const;
+
+    for (const eventName of activityEvents) {
+      window.addEventListener(eventName, onActivity, { passive: true });
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    scheduleNextPoll();
+
+    return () => {
+      mounted = false;
+      clearScheduledPoll();
+      abortController.abort();
+      for (const eventName of activityEvents) {
+        window.removeEventListener(eventName, onActivity);
+      }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [applyBoardUpdate]);
+
+  const latestNewPublishedOrder =
+    newPublishedOrders[newPublishedOrders.length - 1];
+
   return (
     <main className="relative h-screen w-full overflow-hidden">
       {!isReady ? (
@@ -552,11 +854,48 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
         <HexGrid
           layers={layers}
           focusedHexOrder={focusedHexOrder}
+          recentHexOrders={recentHexOrders}
           onSelectHex={handleSelectHex}
           focusedHexRef={focusedHexRef}
           currentlyPanning={currentlyPanning}
         />
       </HexWrapper>
+
+      {isReady && latestNewPublishedOrder !== undefined ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className={[
+            "panzoom-exclude fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-white py-1.5 pl-3.5 pr-1.5 text-sm font-bold text-slate-800 shadow sm:top-6",
+            infoBlockShown ? "top-6" : "top-20",
+          ].join(" ")}
+        >
+          <button
+            type="button"
+            onClick={handleViewNewHex}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-full border-0 bg-transparent px-1 py-1 text-slate-800 transition hover:text-teal-700 focus-visible:outline-none focus-visible:ring focus-visible:ring-teal-500/50"
+          >
+            <span
+              className="h-2 w-2 rounded-full bg-teal-500"
+              aria-hidden="true"
+            />
+            <span>
+              {newPublishedOrders.length === 1
+                ? `New hexagon #${latestNewPublishedOrder}`
+                : `${newPublishedOrders.length} new hexagons`}
+            </span>
+            <span className="text-teal-600">View</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss new hexagon notification"
+            onClick={() => setNewPublishedOrders([])}
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring focus-visible:ring-teal-500/50"
+          >
+            <Cross className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
 
       {isReady && infoBlockShown ? (
         <>

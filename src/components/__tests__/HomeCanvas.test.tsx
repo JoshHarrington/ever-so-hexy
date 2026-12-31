@@ -1,12 +1,16 @@
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_ZOOM_LEVEL,
   HEX_ZOOM_LEVEL,
   MAX_ZOOM_LEVEL,
   MIN_ZOOM_LEVEL,
 } from "@/lib/constants";
+import {
+  HEX_SYNC_ACTIVE_INTERVAL_MS,
+  HEX_SYNC_VISIBILITY_MIN_GAP_MS,
+} from "@/lib/hex-sync";
 import { createDefaultTrixels } from "@/lib/trixels";
 import { HomeCanvas } from "../HomeCanvas";
 
@@ -546,5 +550,277 @@ describe("HomeCanvas", () => {
     expect(samLink).toHaveAttribute("href", "https://www.samlester.net/");
     expect(samLink).toHaveAttribute("target", "_blank");
     expect(samLink).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  describe("live syncing", () => {
+    const originalFetch = global.fetch;
+    let mockFetch: ReturnType<typeof vi.fn>;
+
+    function setVisibilityState(state: DocumentVisibilityState) {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => state,
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mockFetch = vi.fn();
+      global.fetch = mockFetch as unknown as typeof fetch;
+      setVisibilityState("visible");
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      global.fetch = originalFetch;
+      setVisibilityState("visible");
+    });
+
+    async function flushSync(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    it("sends If-None-Match from initialEtag and leaves view untouched on 304", async () => {
+      mockFetch.mockResolvedValue(
+        new Response(null, { status: 304, headers: { ETag: '"etag-v1"' } }),
+      );
+
+      render(
+        <HomeCanvas
+          layers={[[sampleHex, secondHex]]}
+          hexWrapperSize={{ width: 20, height: 13.7 }}
+          initialEtag='"etag-v1"'
+        />,
+      );
+
+      await flushSync(50);
+      const zoomCallsBeforeSync = mockZoom.mock.calls.length;
+      const panCallsBeforeSync = mockPan.mock.calls.length;
+
+      await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith(
+        "/api/hexes",
+        expect.objectContaining({
+          method: "GET",
+          cache: "no-store",
+          headers: expect.objectContaining({
+            "If-None-Match": '"etag-v1"',
+          }),
+        }),
+      );
+      expect(mockZoom.mock.calls.length).toBe(zoomCallsBeforeSync);
+      expect(mockPan.mock.calls.length).toBe(panCallsBeforeSync);
+    });
+
+    it("renders newly published hex without resetting zoom and focuses it via the pill", async () => {
+      const thirdTrixels = createDefaultTrixels();
+      thirdTrixels.a1 = "#3B82F6";
+      const thirdHex = {
+        empty: false as const,
+        order: 3,
+        draft: false,
+        top: 9,
+        left: 6.5,
+        createdAt: new Date("2026-12-30T17:10:00.000Z").toISOString(),
+        countryCode: "DE",
+        trixels: thirdTrixels,
+      };
+
+      mockFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            layers: [[sampleHex, secondHex, thirdHex]],
+            wrapperSize: { width: 20, height: 19.7 },
+            etag: '"etag-v2"',
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              ETag: '"etag-v2"',
+            },
+          },
+        ),
+      );
+
+      const { container } = render(
+        <HomeCanvas
+          layers={[[sampleHex, secondHex]]}
+          hexWrapperSize={{ width: 20, height: 13.7 }}
+          initialEtag='"etag-v1"'
+        />,
+      );
+
+      await flushSync(50);
+
+      // Zoom in manually before sync arrives
+      const parent = container.querySelector('[data-testid="hex-wrapper"]')?.parentElement;
+      expect(parent).not.toBeNull();
+      fireEvent.wheel(parent!, { deltaY: -100, clientX: 300, clientY: 200 });
+      const zoomedScale = panzoomState.scale;
+      expect(zoomedScale).toBeGreaterThan(DEFAULT_ZOOM_LEVEL);
+      mockZoom.mockClear();
+      mockPan.mockClear();
+
+      await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+      expect(container.querySelector("svg#id-3")).not.toBeNull();
+      expect(panzoomState.scale).toBeCloseTo(zoomedScale, 4);
+      expect(mockZoom).not.toHaveBeenCalled();
+      expect(mockPan).not.toHaveBeenCalled();
+
+      const pillButton = screen.getByRole("button", {
+        name: /New hexagon #3/i,
+      });
+      expect(pillButton).toBeInTheDocument();
+
+      fireEvent.click(pillButton);
+      await flushSync(50);
+
+      expect(window.location.hash).toBe("#3");
+      expect(
+        screen.queryByRole("button", { name: /New hexagon #3/i }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("transitions a draft placeholder into a published hex and announces it", async () => {
+      const draftHex = {
+        empty: false as const,
+        order: 3,
+        draft: true as const,
+        top: 9,
+        left: 6.5,
+      };
+      const publishedTrixels = createDefaultTrixels();
+      publishedTrixels.b2 = "#FB7185";
+      const publishedHex = {
+        empty: false as const,
+        order: 3,
+        draft: false,
+        top: 9,
+        left: 6.5,
+        createdAt: new Date("2026-12-30T17:12:00.000Z").toISOString(),
+        countryCode: "FR",
+        trixels: publishedTrixels,
+      };
+
+      mockFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            layers: [[sampleHex, secondHex, publishedHex]],
+            wrapperSize: { width: 20, height: 19.7 },
+            etag: '"etag-v2"',
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              ETag: '"etag-v2"',
+            },
+          },
+        ),
+      );
+
+      const { container } = render(
+        <HomeCanvas
+          layers={[[sampleHex, secondHex, draftHex]]}
+          hexWrapperSize={{ width: 20, height: 19.7 }}
+          initialEtag='"etag-v1"'
+        />,
+      );
+
+      await flushSync(50);
+      expect(
+        container.querySelector('svg#id-3 path[fill="#FB7185"]'),
+      ).toBeNull();
+
+      await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+      expect(
+        container.querySelector('svg#id-3 path[fill="#FB7185"]'),
+      ).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: /New hexagon #3/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("clears focus without resetting zoom when the focused hex is removed by sync", async () => {
+      mockFetch.mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            layers: [[sampleHex]],
+            wrapperSize: { width: 12.6, height: 13.7 },
+            etag: '"etag-v2"',
+          }),
+          {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json",
+              ETag: '"etag-v2"',
+            },
+          },
+        ),
+      );
+
+      const { container } = render(
+        <HomeCanvas
+          layers={[[sampleHex, secondHex]]}
+          hexWrapperSize={{ width: 20, height: 13.7 }}
+          initialEtag='"etag-v1"'
+        />,
+      );
+
+      await flushSync(50);
+      fireEvent.click(screen.getByRole("button", { name: "Hide info" }));
+      fireEvent.click(container.querySelector("svg#id-2")!);
+      await flushSync(50);
+
+      expect(window.location.hash).toBe("#2");
+      expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+      mockZoom.mockClear();
+
+      await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS);
+
+      expect(container.querySelector("svg#id-2")).toBeNull();
+      expect(window.location.hash).toBe("");
+      expect(panzoomState.scale).toBeCloseTo(HEX_ZOOM_LEVEL, 4);
+      expect(mockZoom).not.toHaveBeenCalled();
+    });
+
+    it("pauses polling when hidden and syncs immediately when returning after min gap", async () => {
+      mockFetch.mockResolvedValue(
+        new Response(null, { status: 304, headers: { ETag: '"etag-v1"' } }),
+      );
+
+      render(
+        <HomeCanvas
+          layers={[[sampleHex]]}
+          hexWrapperSize={{ width: 12.6, height: 13.7 }}
+          initialEtag='"etag-v1"'
+        />,
+      );
+
+      await flushSync(50);
+
+      setVisibilityState("hidden");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+
+      await flushSync(HEX_SYNC_ACTIVE_INTERVAL_MS * 3);
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      setVisibilityState("visible");
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await flushSync(HEX_SYNC_VISIBILITY_MIN_GAP_MS > 0 ? 10 : 0);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
   });
 });
