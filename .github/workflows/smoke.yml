@@ -82,15 +82,15 @@ jobs:
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "Target: $URL (use_bypass=$USE_BYPASS, ref=$REF)"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.target.outputs.ref }}
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: pnpm
@@ -103,7 +103,7 @@ jobs:
 
       - name: Restore Playwright Chromium cache
         id: playwright-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
@@ -114,7 +114,7 @@ jobs:
 
       - name: Save Playwright Chromium cache
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
@@ -125,7 +125,7 @@ jobs:
           SMOKE_BASE_URL: ${{ steps.target.outputs.url }}
           VERCEL_AUTOMATION_BYPASS_SECRET: ${{ steps.target.outputs.use_bypass == 'true' && secrets.VERCEL_AUTOMATION_BYPASS_SECRET || '' }}
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: smoke-playwright-report
