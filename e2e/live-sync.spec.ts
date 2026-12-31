@@ -86,7 +86,7 @@ test.describe("Live hexagon syncing", () => {
 
       await expect(page.locator(`svg#id-${createdOrder}`)).toBeVisible();
       await expect(
-        page.getByRole("button", { name: /New hexagon #/i }),
+        page.getByRole("button", { name: /^New hexagons?$/i }),
       ).toHaveCount(0);
       expect(
         Math.abs((await getCanvasState(page)).scale - zoomedBeforeSync.scale),
@@ -133,7 +133,7 @@ test.describe("Live hexagon syncing", () => {
       ).toBeLessThanOrEqual(0.05);
 
       const pillButton = page.getByRole("button", {
-        name: new RegExp(`New hexagon #${createdOrder}`, "i"),
+        name: "New hexagon",
       });
       await expect(pillButton).toBeVisible();
 

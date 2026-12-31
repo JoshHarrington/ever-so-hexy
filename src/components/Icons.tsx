@@ -70,6 +70,28 @@ export function Cross({ className, size }: IconProps) {
   );
 }
 
+export function Hexagon({ className, size }: IconProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      className={className}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path
+        d="M16 4.5L26 10.25V21.75L16 27.5L6 21.75V10.25L16 4.5Z"
+        stroke="currentColor"
+        strokeWidth="2.66667"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 export function Info({ className, size }: IconProps) {
   return (
     <svg

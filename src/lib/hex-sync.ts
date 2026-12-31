@@ -6,6 +6,67 @@ export const HEX_SYNC_IDLE_INTERVAL_MS = 120_000;
 export const HEX_SYNC_MAX_BACKOFF_MS = 120_000;
 export const HEX_SYNC_VISIBILITY_MIN_GAP_MS = 5_000;
 export const HEX_REVEAL_ANIMATION_MS = 900;
+export const HEX_VIEWED_MIN_ZOOM_RATIO = 0.75;
+export const HEX_VIEWED_MAX_CENTER_OFFSET_RATIO = 0.25;
+export const HEX_VIEWED_MIN_VISIBLE_AREA_RATIO = 0.6;
+
+export interface ViewportRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+export function isHexViewedInViewport(params: {
+  hexRect: ViewportRect;
+  viewport: { width: number; height: number };
+  scale: number;
+  targetZoom: number;
+}): boolean {
+  const { hexRect, viewport, scale, targetZoom } = params;
+  if (
+    hexRect.width <= 0 ||
+    hexRect.height <= 0 ||
+    viewport.width <= 0 ||
+    viewport.height <= 0
+  ) {
+    return false;
+  }
+
+  if (scale < targetZoom * HEX_VIEWED_MIN_ZOOM_RATIO) {
+    return false;
+  }
+
+  const hexCenterX = hexRect.left + hexRect.width / 2;
+  const hexCenterY = hexRect.top + hexRect.height / 2;
+  const viewportCenterX = viewport.width / 2;
+  const viewportCenterY = viewport.height / 2;
+
+  if (
+    Math.abs(hexCenterX - viewportCenterX) >
+      viewport.width * HEX_VIEWED_MAX_CENTER_OFFSET_RATIO ||
+    Math.abs(hexCenterY - viewportCenterY) >
+      viewport.height * HEX_VIEWED_MAX_CENTER_OFFSET_RATIO
+  ) {
+    return false;
+  }
+
+  const visibleLeft = Math.max(0, hexRect.left);
+  const visibleTop = Math.max(0, hexRect.top);
+  const visibleRight = Math.min(viewport.width, hexRect.right);
+  const visibleBottom = Math.min(viewport.height, hexRect.bottom);
+  const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+  const visibleHeight = Math.max(0, visibleBottom - visibleTop);
+  const visibleArea = visibleWidth * visibleHeight;
+  const minArea = Math.min(
+    hexRect.width * hexRect.height,
+    viewport.width * viewport.height,
+  );
+
+  return minArea > 0 && visibleArea / minArea >= HEX_VIEWED_MIN_VISIBLE_AREA_RATIO;
+}
 
 type NonEmptyHexSlot = Exclude<PublicHexSlot, { empty: true }>;
 
