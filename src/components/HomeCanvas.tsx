@@ -576,22 +576,14 @@ export function HomeCanvas({ layers, hexWrapperSize }: HomeCanvasProps) {
             </h1>
             <p className="mb-3">
               An experimental collaborative art project by{" "}
+              <span className="font-bold">Josh Harrington</span> and{" "}
               <a
-                href="https://twitter.com/Josh_Harrington"
+                href="https://www.samlester.net/"
                 className="font-bold underline decoration-teal-500/40 hover:text-teal-700"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                @Josh_Harrington
-              </a>{" "}
-              and{" "}
-              <a
-                href="https://twitter.com/samlester"
-                className="font-bold underline decoration-teal-500/40 hover:text-teal-700"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                @samlester
+                Sam Lester
               </a>
             </p>
             {moreInfoShown ? (
