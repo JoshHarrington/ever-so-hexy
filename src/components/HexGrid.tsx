@@ -9,6 +9,7 @@ interface HexGridProps {
   layers: PublicHexSlot[][];
   currentDraftHexOrder?: number | null;
   focusedHexOrder: number | null;
+  recentHexOrders?: ReadonlySet<number>;
   onSelectHex?: (order: number) => void;
   focusedHexRef?: RefObject<SVGSVGElement | null>;
   currentlyPanning?: boolean;
@@ -19,6 +20,7 @@ export function HexGrid({
   layers,
   currentDraftHexOrder = null,
   focusedHexOrder,
+  recentHexOrders,
   onSelectHex,
   focusedHexRef,
   currentlyPanning = false,
@@ -47,6 +49,7 @@ export function HexGrid({
                 ref={slot.order === focusedHexOrder ? focusedHexRef : undefined}
                 order={slot.order}
                 focusedHexOrder={focusedHexOrder}
+                isNewlyRevealed={recentHexOrders?.has(slot.order) ?? false}
                 newHexPage={isEditorPage}
                 className={currentlyPanning ? "pointer-events-none" : undefined}
                 spacing={{ top: slot.top, left: slot.left }}
