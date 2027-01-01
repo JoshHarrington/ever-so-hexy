@@ -14,8 +14,11 @@ reviews:
     - "!public/**"
   auto_review:
     enabled: true
-    auto_incremental_review: true
+    auto_incremental_review: false
     drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
   path_instructions:
     - path: "src/**"
       instructions: |
