@@ -1,4 +1,5 @@
 import { expect, type Browser, type Page } from "@playwright/test";
+import pg from "pg";
 
 export interface Point {
   x: number;
@@ -229,4 +230,35 @@ export async function deleteCurrentDraftViaModal(page: Page, order: number): Pro
   const deleteResponse = await deletePromise;
   expect(deleteResponse.status()).toBe(200);
   await expect(page).toHaveURL(/\/$/);
+}
+
+export async function setDraftExpiresAtInDb(
+  order: number,
+  expiresAt: Date,
+): Promise<void> {
+  if (order <= 6) {
+    throw new Error(`Refusing to mutate seeded hexagon #${order}.`);
+  }
+
+  const connectionString =
+    process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error(
+      "DATABASE_URL_UNPOOLED or DATABASE_URL must be set to update draft expiry in DB.",
+    );
+  }
+
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    const result = await client.query(
+      'UPDATE hexes SET expires_at = $1 WHERE "order" = $2 AND draft = true',
+      [expiresAt, order],
+    );
+    if (result.rowCount === 0) {
+      throw new Error(`No draft hexagon found for order #${order}.`);
+    }
+  } finally {
+    await client.end();
+  }
 }

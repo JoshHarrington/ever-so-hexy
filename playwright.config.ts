@@ -21,6 +21,7 @@ export default defineConfig({
       name: "chromium-readonly",
       testIgnore: [
         "hex-editor.spec.ts",
+        "draft-expiry.spec.ts",
         "admin.spec.ts",
         "live-sync.spec.ts",
         "smoke.spec.ts",
@@ -40,9 +41,27 @@ export default defineConfig({
       },
     },
     {
-      name: "chromium-mutating",
-      testMatch: ["hex-editor.spec.ts", "admin.spec.ts"],
+      name: "chromium-hex-editor",
+      testMatch: ["hex-editor.spec.ts"],
       dependencies: ["chromium-live-sync"],
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1280, height: 720 },
+      },
+    },
+    {
+      name: "chromium-admin",
+      testMatch: ["admin.spec.ts"],
+      dependencies: ["chromium-hex-editor"],
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1280, height: 720 },
+      },
+    },
+    {
+      name: "chromium-draft-expiry",
+      testMatch: ["draft-expiry.spec.ts"],
+      dependencies: ["chromium-admin"],
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1280, height: 720 },

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   deleteOwnedDraftHex,
+  expireOwnedDraftHex,
   HEXES_CACHE_TAG,
   updateOwnedDraftTrixels,
 } from "@/lib/hex-repository";
@@ -62,13 +63,13 @@ export async function PATCH(
   }
 
   try {
-    const updated = await updateOwnedDraftTrixels(
+    const result = await updateOwnedDraftTrixels(
       draftHexId,
       order,
       parsed.data.trixels,
     );
 
-    if (!updated) {
+    if (!result) {
       metric("hexy.draft.updated", 1, { outcome: "not_found" });
       return NextResponse.json(
         { error: "Draft hexagon not found or not owned by this session" },
@@ -76,17 +77,28 @@ export async function PATCH(
       );
     }
 
+    const { hex: updated, shouldRevalidateBoard } = result;
+    if (shouldRevalidateBoard) {
+      revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
+    }
+
     metric("hexy.draft.updated", 1, { outcome: "success" });
     return NextResponse.json({
       status: "success",
+      serverNow: new Date().toISOString(),
       hex: {
         order: updated.order,
         draft: updated.draft,
+        touched: Boolean(updated.touched),
         trixels: updated.trixels,
         updatedAt:
           updated.updatedAt instanceof Date
             ? updated.updatedAt.toISOString()
             : updated.updatedAt,
+        expiresAt:
+          updated.expiresAt instanceof Date
+            ? updated.expiresAt.toISOString()
+            : (updated.expiresAt ?? null),
       },
     });
   } catch (error) {
@@ -119,7 +131,47 @@ export async function DELETE(
     return NextResponse.json({ error: "Draft session required" }, { status: 401 });
   }
 
+  const onlyIfExpired =
+    new URL(request.url).searchParams.get("onlyIfExpired") === "true";
+
   try {
+    if (onlyIfExpired) {
+      const result = await expireOwnedDraftHex(draftHexId, order);
+      if (result.status === "active") {
+        metric("hexy.draft.deleted", 1, { outcome: "still_active" });
+        return NextResponse.json(
+          {
+            error: "Draft is still active",
+            touched: Boolean(result.hex.touched),
+            expiresAt:
+              result.hex.expiresAt instanceof Date
+                ? result.hex.expiresAt.toISOString()
+                : (result.hex.expiresAt ?? null),
+            serverNow: new Date().toISOString(),
+          },
+          { status: 409 },
+        );
+      }
+
+      if (result.status === "not_found") {
+        metric("hexy.draft.deleted", 1, { outcome: "not_found" });
+        return NextResponse.json(
+          {
+            error: "Draft hexagon not found or not owned by this session",
+            expired: true,
+          },
+          { status: 404 },
+        );
+      }
+
+      revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
+      metric("hexy.draft.deleted", 1, { outcome: "expired" });
+
+      // Do not clear the shared cookie on automatic expiry: a delayed response
+      // from an older tab must not wipe a replacement draft cookie.
+      return NextResponse.json({ status: "deleted", redirectTo: "/" });
+    }
+
     const deleted = await deleteOwnedDraftHex(draftHexId, order);
     if (!deleted) {
       metric("hexy.draft.deleted", 1, { outcome: "not_found" });

@@ -1,3 +1,4 @@
+import { isDraftExpired } from "./draft-expiry";
 import {
   HEX_HEIGHT,
   HEX_WIDTH,
@@ -10,10 +11,12 @@ export interface HexRecord {
   id: number;
   order: number;
   draft: boolean;
+  touched?: boolean;
   countryCode: string | null;
   trixels: TrixelMap;
   createdAt: Date | string;
   updatedAt: Date | string;
+  expiresAt?: Date | string | null;
 }
 
 export interface EmptyHexSlot {
@@ -37,6 +40,8 @@ export interface VisibleHexSlot {
   createdAt: string;
   countryCode: string | null;
   trixels: TrixelMap;
+  touched?: boolean;
+  expiresAt?: string | null;
 }
 
 export type PublicHexSlot = EmptyHexSlot | MaskedDraftHexSlot | VisibleHexSlot;
@@ -154,12 +159,19 @@ export function getHexWrapperSize<T>(
 export function buildPublicHexLayers(
   hexes: readonly HexRecord[],
   currentDraftHexId?: number | null,
+  nowMs = Date.now(),
 ): {
   layers: PublicHexSlot[][];
   wrapperSize: HexWrapperSize;
   currentDraftHex: VisibleHexSlot | null;
 } {
-  const rawLayers = splitIntoLayers(hexes);
+  const visibleHexes = hexes.filter(
+    (hex) =>
+      !hex.draft ||
+      (currentDraftHexId != null && hex.id === currentDraftHexId) ||
+      !isDraftExpired(hex, nowMs),
+  );
+  const rawLayers = splitIntoLayers(visibleHexes);
   let currentDraftHex: VisibleHexSlot | null = null;
 
   const layers: PublicHexSlot[][] = rawLayers.map((layer, layerIndex) =>
@@ -194,6 +206,15 @@ export function buildPublicHexLayers(
             : hex.createdAt,
         countryCode: hex.countryCode,
         trixels: hex.trixels,
+        ...(isOwnedDraft
+          ? {
+              touched: Boolean(hex.touched),
+              expiresAt:
+                hex.expiresAt instanceof Date
+                  ? hex.expiresAt.toISOString()
+                  : (hex.expiresAt ?? null),
+            }
+          : {}),
       };
 
       if (isOwnedDraft) {

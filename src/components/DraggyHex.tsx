@@ -9,6 +9,7 @@ interface DraggyHexProps {
   trixels: TrixelMap;
   currentColourHex: string;
   onPaintTrixel: (position: TrixelPosition, colourHex: string) => void;
+  onStrokeStart?: () => void;
   onStrokeComplete: () => void;
   spacing: {
     top: number;
@@ -51,7 +52,15 @@ function getTrixelPositionForMove(
 
 export const DraggyHex = forwardRef<SVGSVGElement, DraggyHexProps>(
   function DraggyHex(
-    { order, trixels, currentColourHex, onPaintTrixel, onStrokeComplete, spacing },
+    {
+      order,
+      trixels,
+      currentColourHex,
+      onPaintTrixel,
+      onStrokeStart,
+      onStrokeComplete,
+      spacing,
+    },
     ref,
   ) {
     const isDrawingRef = useRef(false);
@@ -100,6 +109,7 @@ export const DraggyHex = forwardRef<SVGSVGElement, DraggyHexProps>(
       isDrawingRef.current = true;
       activePointerIdRef.current = event.pointerId;
       lastPositionRef.current = position;
+      onStrokeStart?.();
       onPaintTrixel(position, currentColourHex);
     };
 

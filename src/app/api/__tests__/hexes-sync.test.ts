@@ -140,4 +140,61 @@ describe("GET /api/hexes", () => {
 
     consoleSpy.mockRestore();
   });
+
+  it("omits expired drafts from the board snapshot and changes the ETag as time advances", async () => {
+    vi.useFakeTimers();
+    try {
+      const baseTime = new Date("2027-01-01T12:00:00.000Z");
+      vi.setSystemTime(baseTime);
+
+      const records = sampleRecords();
+      const fixedRecords: HexRecord[] = [
+        records[0]!,
+        {
+          ...records[1]!,
+          expiresAt: "2027-01-01T12:10:00.000Z",
+        },
+        {
+          id: 3,
+          order: 3,
+          draft: true,
+          countryCode: "CA",
+          trixels: createDefaultTrixels(),
+          createdAt: "2026-12-30T17:10:00.000Z",
+          updatedAt: "2026-12-30T17:10:00.000Z",
+          expiresAt: null,
+        },
+      ];
+      mockGetCachedHexesOrdered.mockResolvedValue(fixedRecords);
+
+      const beforeRes = await GET(new Request("http://localhost:3000/api/hexes"));
+      const beforeBody = (await beforeRes.json()) as {
+        layers: Array<Array<Record<string, unknown>>>;
+        etag: string;
+      };
+      const beforeOrders = beforeBody.layers
+        .flat()
+        .filter((slot) => !slot.empty)
+        .map((slot) => slot.order);
+      expect(beforeOrders).toEqual([1, 2, 3]);
+
+      // Advance clock past draft #2's deadline with identical cached records
+      vi.setSystemTime(new Date("2027-01-01T12:10:01.000Z"));
+
+      const afterRes = await GET(new Request("http://localhost:3000/api/hexes"));
+      const afterBody = (await afterRes.json()) as {
+        layers: Array<Array<Record<string, unknown>>>;
+        etag: string;
+      };
+      const afterOrders = afterBody.layers
+        .flat()
+        .filter((slot) => !slot.empty)
+        .map((slot) => slot.order);
+
+      expect(afterOrders).toEqual([1, 3]);
+      expect(afterBody.etag).not.toBe(beforeBody.etag);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

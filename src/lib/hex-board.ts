@@ -15,8 +15,9 @@ export interface PublicHexBoardSnapshot {
 
 export function buildPublicHexBoardSnapshot(
   hexes: readonly HexRecord[],
+  nowMs = Date.now(),
 ): PublicHexBoardSnapshot {
-  const { layers, wrapperSize } = buildPublicHexLayers(hexes);
+  const { layers, wrapperSize } = buildPublicHexLayers(hexes, null, nowMs);
   const serialized = JSON.stringify({ layers, wrapperSize });
   const digest = createHash("sha256")
     .update(serialized)
@@ -50,7 +51,9 @@ export function isEtagMatch(
   });
 }
 
-export async function getCachedPublicHexBoardSnapshot(): Promise<PublicHexBoardSnapshot> {
+export async function getCachedPublicHexBoardSnapshot(
+  nowMs = Date.now(),
+): Promise<PublicHexBoardSnapshot> {
   const allHexes = await getCachedHexesOrdered();
-  return buildPublicHexBoardSnapshot(allHexes);
+  return buildPublicHexBoardSnapshot(allHexes, nowMs);
 }
