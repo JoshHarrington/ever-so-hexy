@@ -468,10 +468,6 @@ test.describe("Draft hexagon inactivity expiry", () => {
         );
         expect(hasOverflow).toBe(false);
 
-        await page.screenshot({
-          path: "/Users/Josh.Harrington/.gemini/antigravity/brain/7d941398-7c26-48b5-8b69-ff28f63fa336/scratch/mobile-warning-modal.png",
-        });
-
         await page.getByTestId("expiry-delete-button").click();
         await expect(page).toHaveURL(/\/$/);
         cleaned = true;
