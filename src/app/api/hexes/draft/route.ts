@@ -2,9 +2,14 @@ import { metric } from "@vercel/functions";
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { getCountryCodeFromHeaders } from "@/lib/geo";
+import {
+  isDraftExpired,
+  SERVER_EXPIRY_GRACE_BUFFER_MS,
+} from "@/lib/draft-expiry";
 import { buildPublicHexLayers } from "@/lib/hex-layout";
 import {
   createDraftHex,
+  deleteOwnedDraftHex,
   findOwnedDraftHex,
   getAllHexesOrdered,
   HEXES_CACHE_TAG,
@@ -36,18 +41,28 @@ export async function POST(request: Request) {
     if (existingDraftId) {
       const existingDraft = await findOwnedDraftHex(existingDraftId);
       if (existingDraft) {
-        const allHexes = await getAllHexesOrdered();
-        const { layers, wrapperSize, currentDraftHex } = buildPublicHexLayers(
-          allHexes,
-          existingDraft.id,
-        );
+        const nowMs = Date.now();
+        if (
+          isDraftExpired(existingDraft, nowMs, SERVER_EXPIRY_GRACE_BUFFER_MS)
+        ) {
+          await deleteOwnedDraftHex(existingDraft.id, existingDraft.order);
+          revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
+        } else {
+          const allHexes = await getAllHexesOrdered();
+          const { layers, wrapperSize, currentDraftHex } = buildPublicHexLayers(
+            allHexes,
+            existingDraft.id,
+            nowMs,
+          );
 
-        metric("hexy.draft.created", 1, { outcome: "reused" });
-        return NextResponse.json({
-          draftHex: currentDraftHex,
-          layers,
-          wrapperSize,
-        });
+          metric("hexy.draft.created", 1, { outcome: "reused" });
+          return NextResponse.json({
+            draftHex: currentDraftHex,
+            layers,
+            wrapperSize,
+            serverNow: new Date(nowMs).toISOString(),
+          });
+        }
       }
     }
 
@@ -68,9 +83,11 @@ export async function POST(request: Request) {
     const countryCode = getCountryCodeFromHeaders(request.headers);
     const draft = await createDraftHex(countryCode);
     const allHexes = await getAllHexesOrdered();
+    const nowMs = Date.now();
     const { layers, wrapperSize, currentDraftHex } = buildPublicHexLayers(
       allHexes,
       draft.id,
+      nowMs,
     );
 
     revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
@@ -81,6 +98,7 @@ export async function POST(request: Request) {
         draftHex: currentDraftHex,
         layers,
         wrapperSize,
+        serverNow: new Date(nowMs).toISOString(),
       },
       { status: 201 },
     );

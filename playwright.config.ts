@@ -21,6 +21,7 @@ export default defineConfig({
       name: "chromium-readonly",
       testIgnore: [
         "hex-editor.spec.ts",
+        "draft-expiry.spec.ts",
         "admin.spec.ts",
         "live-sync.spec.ts",
         "smoke.spec.ts",
@@ -41,7 +42,7 @@ export default defineConfig({
     },
     {
       name: "chromium-mutating",
-      testMatch: ["hex-editor.spec.ts", "admin.spec.ts"],
+      testMatch: ["hex-editor.spec.ts", "draft-expiry.spec.ts", "admin.spec.ts"],
       dependencies: ["chromium-live-sync"],
       use: {
         ...devices["Desktop Chrome"],

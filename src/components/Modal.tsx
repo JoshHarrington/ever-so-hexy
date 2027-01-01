@@ -4,7 +4,7 @@ import { useEffect, useId, type ReactNode } from "react";
 
 interface ModalProps {
   title: string;
-  dismiss: () => void;
+  dismiss?: () => void;
   children: ReactNode;
 }
 
@@ -12,6 +12,7 @@ export function Modal({ title, dismiss, children }: ModalProps) {
   const titleId = useId();
 
   useEffect(() => {
+    if (!dismiss) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         dismiss();
@@ -30,7 +31,12 @@ export function Modal({ title, dismiss, children }: ModalProps) {
       aria-labelledby={titleId}
     >
       <div
-        className="absolute inset-0 bg-gray-900/50 cursor-pointer"
+        className={[
+          "absolute inset-0 bg-gray-900/50",
+          dismiss ? "cursor-pointer" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onClick={dismiss}
         aria-hidden="true"
       />

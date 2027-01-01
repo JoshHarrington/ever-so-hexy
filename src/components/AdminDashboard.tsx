@@ -12,10 +12,12 @@ export interface AdminHexItem {
   id: number;
   order: number;
   draft: boolean;
+  expired?: boolean;
   countryCode: string | null;
   trixels: TrixelMap;
   createdAt: string;
   updatedAt: string;
+  expiresAt?: string | null;
 }
 
 interface AdminDashboardProps {
@@ -129,7 +131,7 @@ export function AdminDashboard({ hexes: initialHexes }: AdminDashboardProps) {
             onClick={handleCleanupDrafts}
             className="cursor-pointer rounded-full bg-slate-700 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
           >
-            {cleaning ? "Cleaning…" : "Clean stale drafts (24h+)"}
+            {cleaning ? "Cleaning…" : "Clean expired drafts"}
           </button>
           <button
             type="button"
@@ -223,9 +225,15 @@ export function AdminDashboard({ hexes: initialHexes }: AdminDashboardProps) {
                     </td>
                     <td className="px-4 py-3">
                       {hex.draft ? (
-                        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                          Draft
-                        </span>
+                        hex.expired ? (
+                          <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-800">
+                            Expired
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
+                            Draft
+                          </span>
+                        )
                       ) : (
                         <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                           Published

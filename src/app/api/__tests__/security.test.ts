@@ -6,6 +6,8 @@ const mockRevalidateTag = vi.fn();
 const mockGetDraftHexId = vi.fn<() => Promise<number | null>>();
 const mockIsAdminAuthenticated = vi.fn<() => Promise<boolean>>();
 const mockUpdateOwnedDraftTrixels = vi.fn();
+const mockKeepAliveOwnedDraftHex = vi.fn();
+const mockExpireOwnedDraftHex = vi.fn();
 const mockDeleteOwnedDraftHex = vi.fn();
 const mockPublishOwnedDraftHex = vi.fn();
 const mockDeleteHexById = vi.fn();
@@ -32,6 +34,8 @@ vi.mock("@/lib/session", async (importOriginal) => {
 vi.mock("@/lib/hex-repository", () => ({
   HEXES_CACHE_TAG: "hexes",
   updateOwnedDraftTrixels: (...args: unknown[]) => mockUpdateOwnedDraftTrixels(...args),
+  keepAliveOwnedDraftHex: (...args: unknown[]) => mockKeepAliveOwnedDraftHex(...args),
+  expireOwnedDraftHex: (...args: unknown[]) => mockExpireOwnedDraftHex(...args),
   deleteOwnedDraftHex: (...args: unknown[]) => mockDeleteOwnedDraftHex(...args),
   publishOwnedDraftHex: (...args: unknown[]) => mockPublishOwnedDraftHex(...args),
   deleteHexById: (...args: unknown[]) => mockDeleteHexById(...args),
@@ -39,6 +43,7 @@ vi.mock("@/lib/hex-repository", () => ({
 
 import { DELETE as deleteAdminHex } from "@/app/api/admin/hexes/[id]/route";
 import { POST as adminLogin } from "@/app/api/admin/login/route";
+import { POST as keepAliveDraft } from "@/app/api/hexes/[order]/keep-alive/route";
 import { POST as publishHex } from "@/app/api/hexes/[order]/publish/route";
 import { DELETE as deleteHex, PATCH as patchHex } from "@/app/api/hexes/[order]/route";
 
@@ -194,5 +199,115 @@ describe("API security invariants", () => {
     const blocked = await adminLogin(makeReq());
     expect(blocked.status).toBe(429);
     expect(blocked.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("POST /api/hexes/[order]/keep-alive enforces auth, origin, and expiry responses", async () => {
+    const crossOrigin = await keepAliveDraft(
+      new Request("http://localhost:3000/api/hexes/5/keep-alive", {
+        method: "POST",
+        headers: {
+          host: "localhost:3000",
+          origin: "https://evil.example",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ reason: "continue" }),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    mockGetDraftHexId.mockResolvedValue(null);
+    const unauth = await keepAliveDraft(
+      new Request("http://localhost:3000/api/hexes/5/keep-alive", {
+        method: "POST",
+        headers: sameOriginHeaders(),
+        body: JSON.stringify({ reason: "continue" }),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(unauth.status).toBe(401);
+
+    mockGetDraftHexId.mockResolvedValue(5);
+    mockKeepAliveOwnedDraftHex.mockResolvedValue({ status: "expired" });
+    const expired = await keepAliveDraft(
+      new Request("http://localhost:3000/api/hexes/5/keep-alive", {
+        method: "POST",
+        headers: sameOriginHeaders(),
+        body: JSON.stringify({ reason: "continue" }),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(expired.status).toBe(410);
+    expect(mockRevalidateTag).toHaveBeenCalledWith("hexes", { expire: 0 });
+
+    mockRevalidateTag.mockClear();
+    mockKeepAliveOwnedDraftHex.mockResolvedValue({
+      status: "ok",
+      shouldRevalidateBoard: false,
+      hex: {
+        id: 5,
+        order: 5,
+        draft: true,
+        touched: true,
+        countryCode: "GB",
+        trixels: createDefaultTrixels(),
+        createdAt: new Date("2027-01-01T12:00:00.000Z"),
+        updatedAt: new Date("2027-01-01T12:05:00.000Z"),
+        expiresAt: new Date("2027-01-01T12:07:00.000Z"),
+      },
+    });
+    const ok = await keepAliveDraft(
+      new Request("http://localhost:3000/api/hexes/5/keep-alive", {
+        method: "POST",
+        headers: sameOriginHeaders(),
+        body: JSON.stringify({ reason: "refocus_grace" }),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { expiresAt: string; serverNow: string };
+    expect(body.expiresAt).toBe("2027-01-01T12:07:00.000Z");
+    expect(body.serverNow).toBeTruthy();
+    expect(mockKeepAliveOwnedDraftHex).toHaveBeenCalledWith(5, 5, "refocus_grace");
+  });
+
+  it("DELETE /api/hexes/[order]?onlyIfExpired=true returns 409 when still active and 200 when expired", async () => {
+    mockGetDraftHexId.mockResolvedValue(5);
+    mockExpireOwnedDraftHex.mockResolvedValue({
+      status: "active",
+      hex: {
+        id: 5,
+        order: 5,
+        draft: true,
+        touched: false,
+        countryCode: "GB",
+        trixels: createDefaultTrixels(),
+        createdAt: new Date("2027-01-01T12:00:00.000Z"),
+        updatedAt: new Date("2027-01-01T12:00:00.000Z"),
+        expiresAt: new Date("2027-01-01T12:10:00.000Z"),
+      },
+    });
+
+    const activeRes = await deleteHex(
+      new Request("http://localhost:3000/api/hexes/5?onlyIfExpired=true", {
+        method: "DELETE",
+        headers: sameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(activeRes.status).toBe(409);
+    expect(activeRes.headers.get("set-cookie")).toBeNull();
+    expect(mockRevalidateTag).not.toHaveBeenCalled();
+
+    mockExpireOwnedDraftHex.mockResolvedValue({ status: "deleted" });
+    const expiredRes = await deleteHex(
+      new Request("http://localhost:3000/api/hexes/5?onlyIfExpired=true", {
+        method: "DELETE",
+        headers: sameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(expiredRes.status).toBe(200);
+    expect(mockRevalidateTag).toHaveBeenCalledWith("hexes", { expire: 0 });
   });
 });

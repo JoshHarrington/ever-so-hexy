@@ -118,16 +118,12 @@ test.describe("Live hexagon syncing", () => {
       await page.clock.fastForward(HEX_SYNC_ACTIVE_INTERVAL_MS + 500);
       expect((await publishSyncPromise).status()).toBe(200);
 
-      expect(
-        await page
-          .locator(`svg#id-${createdOrder} path[fill="#FB7185"]`)
-          .count(),
-      ).toBeGreaterThanOrEqual(1);
-      expect(
-        await page
-          .locator(`svg#id-${createdOrder} path[fill="#3B82F6"]`)
-          .count(),
-      ).toBeGreaterThanOrEqual(1);
+      await expect(
+        page.locator(`svg#id-${createdOrder} path[fill="#FB7185"]`),
+      ).not.toHaveCount(0);
+      await expect(
+        page.locator(`svg#id-${createdOrder} path[fill="#3B82F6"]`),
+      ).not.toHaveCount(0);
       expect(
         Math.abs((await getCanvasState(page)).scale - zoomedBeforeSync.scale),
       ).toBeLessThanOrEqual(0.05);

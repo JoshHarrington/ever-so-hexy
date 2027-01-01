@@ -140,4 +140,45 @@ describe("GET /api/hexes", () => {
 
     consoleSpy.mockRestore();
   });
+
+  it("omits expired drafts from the board snapshot and changes the ETag", async () => {
+    const activeRes = await GET(new Request("http://localhost:3000/api/hexes"));
+    const activeBody = (await activeRes.json()) as {
+      layers: Array<Array<Record<string, unknown>>>;
+      etag: string;
+    };
+
+    const records = sampleRecords();
+    mockGetCachedHexesOrdered.mockResolvedValue([
+      records[0]!,
+      {
+        ...records[1]!,
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+      {
+        id: 3,
+        order: 3,
+        draft: true,
+        countryCode: "CA",
+        trixels: createDefaultTrixels(),
+        createdAt: "2026-12-30T17:10:00.000Z",
+        updatedAt: "2026-12-30T17:10:00.000Z",
+        expiresAt: null,
+      },
+    ]);
+
+    const filteredRes = await GET(new Request("http://localhost:3000/api/hexes"));
+    const filteredBody = (await filteredRes.json()) as {
+      layers: Array<Array<Record<string, unknown>>>;
+      etag: string;
+    };
+
+    const orders = filteredBody.layers
+      .flat()
+      .filter((slot) => !slot.empty)
+      .map((slot) => slot.order);
+
+    expect(orders).toEqual([1, 3]);
+    expect(filteredBody.etag).not.toBe(activeBody.etag);
+  });
 });

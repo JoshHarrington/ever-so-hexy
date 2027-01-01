@@ -1,7 +1,16 @@
-import { and, asc, desc, eq, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, lte, lt, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { getDb } from "@/db";
 import { hexes } from "@/db/schema";
+import {
+  computeDraftExpiresAt,
+  isDraftExpired,
+  parseTimestampMs,
+  REFOCUS_GRACE_FLOOR_MS,
+  SERVER_EXPIRY_GRACE_BUFFER_MS,
+  shouldRevalidateBoardForExpiryExtension,
+  type KeepAliveReason,
+} from "./draft-expiry";
 import type { HexRecord } from "./hex-layout";
 import {
   createDefaultTrixels,
@@ -29,6 +38,10 @@ export const getCachedHexesOrdered = unstable_cache(
         row.createdAt instanceof Date ? row.createdAt.toISOString() : row.createdAt,
       updatedAt:
         row.updatedAt instanceof Date ? row.updatedAt.toISOString() : row.updatedAt,
+      expiresAt:
+        row.expiresAt instanceof Date
+          ? row.expiresAt.toISOString()
+          : (row.expiresAt ?? null),
     }));
   },
   ["all-hexes-ordered"],
@@ -68,6 +81,25 @@ export async function findOwnedDraftHex(
   return row ?? null;
 }
 
+export async function deleteExpiredDrafts(
+  graceMs = SERVER_EXPIRY_GRACE_BUFFER_MS,
+): Promise<number> {
+  const db = getDb();
+  const cutoff = new Date(Date.now() - graceMs);
+  const deleted = await db
+    .delete(hexes)
+    .where(
+      and(
+        eq(hexes.draft, true),
+        isNotNull(hexes.expiresAt),
+        lte(hexes.expiresAt, cutoff),
+      ),
+    )
+    .returning({ id: hexes.id });
+
+  return deleted.length;
+}
+
 export async function createDraftHex(
   countryCode: string | null,
 ): Promise<HexRecord> {
@@ -75,6 +107,18 @@ export async function createDraftHex(
 
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${HEX_ORDER_LOCK_ID})`);
+
+    const now = new Date();
+    const expiredCutoff = new Date(now.getTime() - SERVER_EXPIRY_GRACE_BUFFER_MS);
+    await tx
+      .delete(hexes)
+      .where(
+        and(
+          eq(hexes.draft, true),
+          isNotNull(hexes.expiresAt),
+          lte(hexes.expiresAt, expiredCutoff),
+        ),
+      );
 
     const result = await tx.execute<{ next_order: number }>(sql`
       SELECT COALESCE(
@@ -94,17 +138,18 @@ export async function createDraftHex(
     `);
 
     const nextOrder = Number(result.rows[0]?.next_order ?? 1);
-    const now = new Date();
 
     const [created] = await tx
       .insert(hexes)
       .values({
         order: nextOrder,
         draft: true,
+        touched: false,
         countryCode,
         trixels: createDefaultTrixels(),
         createdAt: now,
         updatedAt: now,
+        expiresAt: computeDraftExpiresAt(now, false),
       })
       .returning();
 
@@ -116,24 +161,144 @@ export async function createDraftHex(
   });
 }
 
+export interface UpdateDraftResult {
+  hex: HexRecord;
+  shouldRevalidateBoard: boolean;
+}
+
 export async function updateOwnedDraftTrixels(
   id: number,
   order: number,
   trixels: TrixelMap,
-): Promise<HexRecord | null> {
+): Promise<UpdateDraftResult | null> {
   const db = getDb();
-  const [updated] = await db
-    .update(hexes)
-    .set({
-      trixels,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
-    )
-    .returning();
 
-  return updated ?? null;
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(hexes)
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .limit(1);
+
+    if (!existing) {
+      return null;
+    }
+
+    const now = new Date();
+    if (isDraftExpired(existing, now.getTime(), SERVER_EXPIRY_GRACE_BUFFER_MS)) {
+      await tx
+        .delete(hexes)
+        .where(
+          and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+        );
+      return null;
+    }
+
+    const nextExpiresAt = computeDraftExpiresAt(now, true);
+    const shouldRevalidateBoard = shouldRevalidateBoardForExpiryExtension(
+      existing.touched,
+      true,
+      existing.expiresAt,
+      now.getTime(),
+    );
+
+    const [updated] = await tx
+      .update(hexes)
+      .set({
+        trixels,
+        touched: true,
+        updatedAt: now,
+        expiresAt: nextExpiresAt,
+      })
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .returning();
+
+    if (!updated) {
+      return null;
+    }
+
+    return { hex: updated, shouldRevalidateBoard };
+  });
+}
+
+export type KeepAliveResult =
+  | { status: "ok"; hex: HexRecord; shouldRevalidateBoard: boolean }
+  | { status: "expired" }
+  | { status: "not_found" };
+
+export async function keepAliveOwnedDraftHex(
+  id: number,
+  order: number,
+  reason: KeepAliveReason,
+): Promise<KeepAliveResult> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(hexes)
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .limit(1);
+
+    if (!existing) {
+      return { status: "not_found" as const };
+    }
+
+    const now = new Date();
+    if (isDraftExpired(existing, now.getTime(), SERVER_EXPIRY_GRACE_BUFFER_MS)) {
+      await tx
+        .delete(hexes)
+        .where(
+          and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+        );
+      return { status: "expired" as const };
+    }
+
+    let nextExpiresAt: Date;
+    if (reason === "refocus_grace") {
+      const floorMs = now.getTime() + REFOCUS_GRACE_FLOOR_MS;
+      const existingExpiresMs = parseTimestampMs(existing.expiresAt);
+      nextExpiresAt =
+        existingExpiresMs !== null && existingExpiresMs > floorMs
+          ? new Date(existingExpiresMs)
+          : new Date(floorMs);
+    } else {
+      nextExpiresAt = computeDraftExpiresAt(now, existing.touched);
+    }
+
+    const shouldRevalidateBoard = shouldRevalidateBoardForExpiryExtension(
+      existing.touched,
+      existing.touched,
+      existing.expiresAt,
+      now.getTime(),
+    );
+
+    const [updated] = await tx
+      .update(hexes)
+      .set({
+        expiresAt: nextExpiresAt,
+      })
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .returning();
+
+    if (!updated) {
+      return { status: "not_found" as const };
+    }
+
+    return {
+      status: "ok" as const,
+      hex: updated,
+      shouldRevalidateBoard,
+    };
+  });
 }
 
 export type PublishResult =
@@ -161,6 +326,16 @@ export async function publishOwnedDraftHex(
       return { status: "not_found" as const };
     }
 
+    const now = new Date();
+    if (isDraftExpired(existing, now.getTime(), SERVER_EXPIRY_GRACE_BUFFER_MS)) {
+      await tx
+        .delete(hexes)
+        .where(
+          and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+        );
+      return { status: "not_found" as const };
+    }
+
     const trixelsToPublish = trixelsOverride ?? existing.trixels;
     if (!isPublishingEnabled(trixelsToPublish)) {
       return { status: "too_few_colours" as const };
@@ -171,7 +346,8 @@ export async function publishOwnedDraftHex(
       .set({
         trixels: trixelsToPublish,
         draft: false,
-        updatedAt: new Date(),
+        expiresAt: null,
+        updatedAt: now,
       })
       .where(
         and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
@@ -183,6 +359,45 @@ export async function publishOwnedDraftHex(
     }
 
     return { status: "published" as const, hex: updated };
+  });
+}
+
+export type ExpireOwnedDraftResult =
+  | { status: "deleted" }
+  | { status: "active"; hex: HexRecord }
+  | { status: "not_found" };
+
+export async function expireOwnedDraftHex(
+  id: number,
+  order: number,
+): Promise<ExpireOwnedDraftResult> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(hexes)
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      )
+      .limit(1);
+
+    if (!existing) {
+      return { status: "not_found" as const };
+    }
+
+    const now = new Date();
+    if (!isDraftExpired(existing, now.getTime(), 0)) {
+      return { status: "active" as const, hex: existing };
+    }
+
+    await tx
+      .delete(hexes)
+      .where(
+        and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
+      );
+
+    return { status: "deleted" as const };
   });
 }
 
@@ -213,10 +428,20 @@ export async function deleteHexById(id: number): Promise<boolean> {
 
 export async function deleteStaleDrafts(olderThanHours = 24): Promise<number> {
   const db = getDb();
-  const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
+  const now = Date.now();
+  const expiredCutoff = new Date(now - SERVER_EXPIRY_GRACE_BUFFER_MS);
+  const legacyCutoff = new Date(now - olderThanHours * 60 * 60 * 1000);
   const deleted = await db
     .delete(hexes)
-    .where(and(eq(hexes.draft, true), lt(hexes.updatedAt, cutoff)))
+    .where(
+      and(
+        eq(hexes.draft, true),
+        or(
+          and(isNotNull(hexes.expiresAt), lte(hexes.expiresAt, expiredCutoff)),
+          and(isNull(hexes.expiresAt), lt(hexes.updatedAt, legacyCutoff)),
+        ),
+      ),
+    )
     .returning({ id: hexes.id });
 
   return deleted.length;

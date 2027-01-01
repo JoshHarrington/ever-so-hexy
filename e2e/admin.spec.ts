@@ -163,7 +163,7 @@ test.describe("Admin authentication and moderation", () => {
           res.request().method() === "POST",
       );
       await page
-        .getByRole("button", { name: "Clean stale drafts (24h+)" })
+        .getByRole("button", { name: "Clean expired drafts" })
         .click();
       expect((await cleanupPromise).status()).toBe(200);
       await expect(
