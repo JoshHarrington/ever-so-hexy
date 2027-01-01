@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  review_status: true
+  path_filters:
+    - "!pnpm-lock.yaml"
+    - "!drizzle/meta/**"
+    - "!public/**"
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  path_instructions:
+    - path: "src/**"
+      instructions: |
+        This project uses Next.js 16 (App Router), React 19, Tailwind CSS v4, TypeScript, and Drizzle ORM.
+        Do not flag valid Next.js 16 or React 19 APIs based on older conventions.
+        ESLint, TypeScript typechecking, Vitest, and Playwright run in GitHub Actions CI, so skip formatting/lint nits and focus on logic bugs, edge cases, race conditions, accessibility, and security.
+    - path: "src/app/api/**"
+      instructions: |
+        Verify Zod payload validation, admin session authentication (src/lib/session.ts), rate limiting (src/lib/rate-limit.ts), appropriate HTTP status codes, and that no secrets or visitor IPs are stored or leaked.
+    - path: "src/db/**"
+      instructions: |
+        Check Drizzle query correctness, transaction/concurrency edge cases, and ensure imports remain build-time safe when DATABASE_URL is unset.
+    - path: "drizzle/**"
+      instructions: |
+        Check SQL migrations for data-loss risks, missing constraints/indexes, and compatibility with PostgreSQL 16 / Neon.
+    - path: "e2e/**"
+      instructions: |
+        Focus on flaky waits, brittle selectors, and test isolation rather than style nits.
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
