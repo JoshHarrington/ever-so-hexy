@@ -10,7 +10,6 @@ import {
 } from "@/lib/rate-limit";
 import {
   assertSameOrigin,
-  buildClearDraftCookieOptions,
   getDraftHexIdFromCookies,
 } from "@/lib/session";
 
@@ -114,12 +113,12 @@ export async function POST(
     if (result.status === "expired") {
       revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
       metric("hexy.draft.keep_alive", 1, { outcome: "expired", reason });
-      const response = NextResponse.json(
+      // Do not clear the shared cookie on automatic expiry: a delayed response
+      // from an older tab must not wipe a replacement draft cookie.
+      return NextResponse.json(
         { error: "Draft hexagon has expired", expired: true },
         { status: 410 },
       );
-      response.cookies.set(buildClearDraftCookieOptions());
-      return response;
     }
 
     if (result.shouldRevalidateBoard) {

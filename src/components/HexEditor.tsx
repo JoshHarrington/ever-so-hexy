@@ -107,6 +107,8 @@ export function HexEditor({
   const lastUserActivityAtRef = useRef<number>(0);
   const lastServerSyncAtRef = useRef<number>(0);
   const isDrawingRef = useRef(false);
+  const isPublishingRef = useRef(false);
+  const isDeletingRef = useRef(false);
   const keepAliveInFlightRef = useRef(false);
   const expireCheckInFlightRef = useRef(false);
   const refocusGraceUsedForDeadlineRef = useRef<number | null>(null);
@@ -489,7 +491,11 @@ export function HexEditor({
           return false;
         }
 
-        if (response.status === 404 || response.status === 410) {
+        if (
+          response.status === 401 ||
+          response.status === 404 ||
+          response.status === 410
+        ) {
           setIsExpired(true);
           setRemainingMs(0);
           return false;
@@ -550,7 +556,13 @@ export function HexEditor({
   );
 
   const handleDraftExpired = useCallback(async () => {
-    if (!draftHex || expireCheckInFlightRef.current || isExpiredRef.current) {
+    if (
+      !draftHex ||
+      expireCheckInFlightRef.current ||
+      isExpiredRef.current ||
+      isPublishingRef.current ||
+      isDeletingRef.current
+    ) {
       return;
     }
 
@@ -587,7 +599,12 @@ export function HexEditor({
         return;
       }
 
-      if (response.ok || response.status === 404) {
+      if (
+        response.ok ||
+        response.status === 401 ||
+        response.status === 404 ||
+        response.status === 410
+      ) {
         setIsExpired(true);
         setRemainingMs(0);
       }
@@ -697,7 +714,11 @@ export function HexEditor({
           return;
         }
 
-        if (response.status === 404 || response.status === 410) {
+        if (
+          response.status === 401 ||
+          response.status === 404 ||
+          response.status === 410
+        ) {
           setIsExpired(true);
           setRemainingMs(0);
           setSaveState("idle");
@@ -794,6 +815,7 @@ export function HexEditor({
   const handlePublish = async () => {
     if (!draftHex || !publishEnabled || isPublishing) return;
     const generation = draftGenerationRef.current;
+    isPublishingRef.current = true;
     setIsPublishing(true);
     setErrorMessage(null);
 
@@ -811,7 +833,12 @@ export function HexEditor({
         return;
       }
 
-      if (response.status === 404 || response.status === 410) {
+      if (
+        response.status === 401 ||
+        response.status === 404 ||
+        response.status === 410
+      ) {
+        isPublishingRef.current = false;
         setIsPublishing(false);
         setIsExpired(true);
         setRemainingMs(0);
@@ -837,6 +864,7 @@ export function HexEditor({
       if (draftGenerationRef.current !== generation) {
         return;
       }
+      isPublishingRef.current = false;
       setIsPublishing(false);
       setErrorMessage(
         error instanceof Error
@@ -848,6 +876,7 @@ export function HexEditor({
 
   const handleDeleteDraft = async () => {
     if (!draftHex || isDeleting) return;
+    isDeletingRef.current = true;
     setIsDeleting(true);
     setErrorMessage(null);
 
@@ -869,6 +898,7 @@ export function HexEditor({
       router.push(payload.redirectTo ?? "/");
       router.refresh();
     } catch (error) {
+      isDeletingRef.current = false;
       setIsDeleting(false);
       setDraftModalOpen(false);
       setErrorMessage(
@@ -940,7 +970,11 @@ export function HexEditor({
       draftGenerationRef.current += 1;
       keepAliveInFlightRef.current = false;
       expireCheckInFlightRef.current = false;
+      isPublishingRef.current = false;
+      isDeletingRef.current = false;
       setIsExtending(false);
+      setIsPublishing(false);
+      setIsDeleting(false);
       draftRequestRef.current = null;
       refocusGraceUsedForDeadlineRef.current = null;
       lastUserActivityAtRef.current = Date.now();
@@ -1157,7 +1191,7 @@ export function HexEditor({
         <Modal title="Your spot was released">
           <p className="mb-5 text-slate-600">
             {hasDesignToRecover
-              ? "This draft timed out after 30 minutes of inactivity, but your design is still here."
+              ? `This draft timed out after ${touched ? 30 : 10} minutes of inactivity, but your design is still here.`
               : "This untouched draft timed out after 10 minutes of inactivity."}
           </p>
           <div className="flex flex-wrap items-center gap-3">

@@ -238,6 +238,7 @@ describe("API security invariants", () => {
       { params: Promise.resolve({ order: "5" }) },
     );
     expect(expired.status).toBe(410);
+    expect(expired.headers.get("set-cookie")).toBeNull();
     expect(mockRevalidateTag).toHaveBeenCalledWith("hexes", { expire: 0 });
 
     mockRevalidateTag.mockClear();
@@ -364,7 +365,7 @@ describe("API security invariants", () => {
       { params: Promise.resolve({ order: "5" }) },
     );
     expect(expiredRes.status).toBe(200);
-    expect(expiredRes.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(expiredRes.headers.get("set-cookie")).toBeNull();
     expect(mockRevalidateTag).toHaveBeenCalledWith("hexes", { expire: 0 });
   });
 });

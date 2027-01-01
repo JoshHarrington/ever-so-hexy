@@ -167,9 +167,9 @@ export async function DELETE(
       revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
       metric("hexy.draft.deleted", 1, { outcome: "expired" });
 
-      const response = NextResponse.json({ status: "deleted", redirectTo: "/" });
-      response.cookies.set(buildClearDraftCookieOptions());
-      return response;
+      // Do not clear the shared cookie on automatic expiry: a delayed response
+      // from an older tab must not wipe a replacement draft cookie.
+      return NextResponse.json({ status: "deleted", redirectTo: "/" });
     }
 
     const deleted = await deleteOwnedDraftHex(draftHexId, order);
