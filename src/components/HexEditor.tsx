@@ -995,6 +995,7 @@ export function HexEditor({
         <Modal
           title="Still working on this hexagon?"
           dismiss={handleContinueEditing}
+          panelClassName={publishEnabled ? "max-w-lg" : "max-w-md"}
         >
           <p
             data-testid="draft-expiry-countdown"
@@ -1009,6 +1010,7 @@ export function HexEditor({
               <div className="flex flex-wrap items-center gap-3">
                 <TextBadge
                   testId="expiry-continue-button"
+                  className="whitespace-nowrap"
                   onClick={handleContinueEditing}
                   disabled={isExtending || isPublishing || isDeleting}
                 >
@@ -1017,7 +1019,7 @@ export function HexEditor({
                 <TextBadge
                   testId="expiry-publish-button"
                   hasWhiteBackground
-                  className="border-2 border-teal-600"
+                  className="whitespace-nowrap border-2 border-teal-600"
                   onClick={handlePublish}
                   disabled={isPublishing || isExtending || isDeleting}
                 >

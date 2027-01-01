@@ -5,10 +5,16 @@ import { useEffect, useId, type ReactNode } from "react";
 interface ModalProps {
   title: string;
   dismiss?: () => void;
+  panelClassName?: string;
   children: ReactNode;
 }
 
-export function Modal({ title, dismiss, children }: ModalProps) {
+export function Modal({
+  title,
+  dismiss,
+  panelClassName = "max-w-md",
+  children,
+}: ModalProps) {
   const titleId = useId();
 
   useEffect(() => {
@@ -40,7 +46,14 @@ export function Modal({ title, dismiss, children }: ModalProps) {
         onClick={dismiss}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-md rounded-16xl bg-white px-8 py-8 shadow-xl sm:px-10">
+      <div
+        className={[
+          "relative z-10 w-full rounded-16xl bg-white px-8 py-8 shadow-xl sm:px-10",
+          panelClassName,
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
         <h3 id={titleId} className="mb-3 text-3xl font-bold text-slate-900">
           {title}
         </h3>
