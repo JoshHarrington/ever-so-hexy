@@ -1007,10 +1007,10 @@ export function HexEditor({
           </p>
           {publishEnabled ? (
             <>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <TextBadge
                   testId="expiry-continue-button"
-                  className="whitespace-nowrap"
+                  className="w-full justify-center whitespace-nowrap sm:w-auto"
                   onClick={handleContinueEditing}
                   disabled={isExtending || isPublishing || isDeleting}
                 >
@@ -1019,7 +1019,7 @@ export function HexEditor({
                 <TextBadge
                   testId="expiry-publish-button"
                   hasWhiteBackground
-                  className="whitespace-nowrap border-2 border-teal-600"
+                  className="w-full justify-center whitespace-nowrap border-2 border-teal-600 sm:w-auto"
                   onClick={handlePublish}
                   disabled={isPublishing || isExtending || isDeleting}
                 >
@@ -1031,7 +1031,7 @@ export function HexEditor({
                 data-testid="expiry-delete-button"
                 onClick={handleDeleteDraft}
                 disabled={isDeleting || isPublishing || isExtending}
-                className="mt-4 block cursor-pointer text-sm font-medium text-slate-500 underline hover:text-rose-600 disabled:opacity-50"
+                className="mx-auto mt-4 block cursor-pointer text-sm font-medium text-slate-500 underline hover:text-rose-600 disabled:opacity-50 sm:mx-0"
               >
                 {isDeleting ? "Deleting…" : "Delete draft"}
               </button>

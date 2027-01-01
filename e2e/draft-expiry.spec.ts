@@ -167,6 +167,20 @@ test.describe("Draft hexagon inactivity expiry", () => {
         "Delete draft",
       );
 
+      // Verify single-line desktop alignment with auto space between buttons
+      const continueBox = await page
+        .getByTestId("expiry-continue-button")
+        .boundingBox();
+      const publishBox = await page
+        .getByTestId("expiry-publish-button")
+        .boundingBox();
+      expect(continueBox).not.toBeNull();
+      expect(publishBox).not.toBeNull();
+      expect(Math.abs(continueBox!.y - publishBox!.y)).toBeLessThanOrEqual(4);
+      expect(publishBox!.x).toBeGreaterThan(
+        continueBox!.x + continueBox!.width + 12,
+      );
+
       // Publish directly from the warning modal
       const publishPromise = page.waitForResponse(
         (res) =>
@@ -387,5 +401,85 @@ test.describe("Draft hexagon inactivity expiry", () => {
         await page.request.delete(`/api/hexes/${order}`).catch(() => {});
       }
     }
+  });
+
+  test.describe("Mobile warning modal", () => {
+    test.use({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+
+    test("stacks publishable warning actions full-width without overflow", async ({
+      page,
+    }) => {
+      const order = await waitForEditorReadyWithClock(page);
+      let cleaned = false;
+      try {
+        const redPatch = waitForDraftPatch(page, order);
+        await paintTrixel(page, order, "c5");
+        expect((await redPatch).status()).toBe(200);
+
+        await page.getByTestId("palette-button--blue-500").click();
+        const bluePatch = waitForDraftPatch(page, order);
+        await paintTrixel(page, order, "b5");
+        expect((await bluePatch).status()).toBe(200);
+
+        await page.clock.fastForward(
+          EDITED_DRAFT_TTL_MS - EDITED_DRAFT_WARNING_MS + 15_000,
+        );
+
+        const warningDialog = page.getByRole("dialog", {
+          name: "Still working on this hexagon?",
+        });
+        await expect(warningDialog).toBeVisible();
+
+        const continueBox = await page
+          .getByTestId("expiry-continue-button")
+          .boundingBox();
+        const publishBox = await page
+          .getByTestId("expiry-publish-button")
+          .boundingBox();
+        const deleteBox = await page
+          .getByTestId("expiry-delete-button")
+          .boundingBox();
+
+        expect(continueBox).not.toBeNull();
+        expect(publishBox).not.toBeNull();
+        expect(deleteBox).not.toBeNull();
+
+        // Stacked vertically and contained inside 390px viewport
+        expect(publishBox!.y).toBeGreaterThanOrEqual(
+          continueBox!.y + continueBox!.height,
+        );
+        expect(continueBox!.x).toBeGreaterThanOrEqual(0);
+        expect(continueBox!.x + continueBox!.width).toBeLessThanOrEqual(390);
+        expect(publishBox!.x).toBeGreaterThanOrEqual(0);
+        expect(publishBox!.x + publishBox!.width).toBeLessThanOrEqual(390);
+        expect(Math.abs(continueBox!.width - publishBox!.width)).toBeLessThanOrEqual(
+          2,
+        );
+
+        // No horizontal overflow
+        const hasOverflow = await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth >
+            document.documentElement.clientWidth,
+        );
+        expect(hasOverflow).toBe(false);
+
+        await page.screenshot({
+          path: "/Users/Josh.Harrington/.gemini/antigravity/brain/7d941398-7c26-48b5-8b69-ff28f63fa336/scratch/mobile-warning-modal.png",
+        });
+
+        await page.getByTestId("expiry-delete-button").click();
+        await expect(page).toHaveURL(/\/$/);
+        cleaned = true;
+      } finally {
+        if (!cleaned) {
+          await page.request.delete(`/api/hexes/${order}`).catch(() => {});
+        }
+      }
+    });
   });
 });
