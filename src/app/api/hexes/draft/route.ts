@@ -9,7 +9,7 @@ import {
 import { buildPublicHexLayers } from "@/lib/hex-layout";
 import {
   createDraftHex,
-  deleteOwnedDraftHex,
+  expireOwnedDraftHex,
   findOwnedDraftHex,
   getAllHexesOrdered,
   HEXES_CACHE_TAG,
@@ -42,16 +42,32 @@ export async function POST(request: Request) {
       const existingDraft = await findOwnedDraftHex(existingDraftId);
       if (existingDraft) {
         const nowMs = Date.now();
-        if (
-          isDraftExpired(existingDraft, nowMs, SERVER_EXPIRY_GRACE_BUFFER_MS)
-        ) {
-          await deleteOwnedDraftHex(existingDraft.id, existingDraft.order);
-          revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
-        } else {
+        let activeDraft = existingDraft;
+        let shouldReuse = !isDraftExpired(
+          existingDraft,
+          nowMs,
+          SERVER_EXPIRY_GRACE_BUFFER_MS,
+        );
+
+        if (!shouldReuse) {
+          const expireResult = await expireOwnedDraftHex(
+            existingDraft.id,
+            existingDraft.order,
+            SERVER_EXPIRY_GRACE_BUFFER_MS,
+          );
+          if (expireResult.status === "active") {
+            activeDraft = expireResult.hex;
+            shouldReuse = true;
+          } else if (expireResult.status === "deleted") {
+            revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
+          }
+        }
+
+        if (shouldReuse) {
           const allHexes = await getAllHexesOrdered();
           const { layers, wrapperSize, currentDraftHex } = buildPublicHexLayers(
             allHexes,
-            existingDraft.id,
+            activeDraft.id,
             nowMs,
           );
 

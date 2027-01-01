@@ -180,6 +180,7 @@ export async function updateOwnedDraftTrixels(
       .where(
         and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
       )
+      .for("update")
       .limit(1);
 
     if (!existing) {
@@ -201,7 +202,7 @@ export async function updateOwnedDraftTrixels(
       existing.touched,
       true,
       existing.expiresAt,
-      now.getTime(),
+      nextExpiresAt,
     );
 
     const [updated] = await tx
@@ -244,6 +245,7 @@ export async function keepAliveOwnedDraftHex(
       .where(
         and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
       )
+      .for("update")
       .limit(1);
 
     if (!existing) {
@@ -260,23 +262,23 @@ export async function keepAliveOwnedDraftHex(
       return { status: "expired" as const };
     }
 
-    let nextExpiresAt: Date;
-    if (reason === "refocus_grace") {
-      const floorMs = now.getTime() + REFOCUS_GRACE_FLOOR_MS;
-      const existingExpiresMs = parseTimestampMs(existing.expiresAt);
-      nextExpiresAt =
-        existingExpiresMs !== null && existingExpiresMs > floorMs
-          ? new Date(existingExpiresMs)
-          : new Date(floorMs);
-    } else {
-      nextExpiresAt = computeDraftExpiresAt(now, existing.touched);
-    }
+    const existingExpiresMs = parseTimestampMs(existing.expiresAt);
+    const candidateExpiresAt =
+      reason === "refocus_grace"
+        ? new Date(now.getTime() + REFOCUS_GRACE_FLOOR_MS)
+        : computeDraftExpiresAt(now, existing.touched);
+    const nextExpiresAt =
+      existingExpiresMs !== null &&
+      existingExpiresMs > candidateExpiresAt.getTime()
+        ? new Date(existingExpiresMs)
+        : candidateExpiresAt;
 
     const shouldRevalidateBoard = shouldRevalidateBoardForExpiryExtension(
       existing.touched,
       existing.touched,
       existing.expiresAt,
-      now.getTime(),
+      nextExpiresAt,
+      { alwaysRevalidateOnAdvance: true },
     );
 
     const [updated] = await tx
@@ -320,6 +322,7 @@ export async function publishOwnedDraftHex(
       .where(
         and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
       )
+      .for("update")
       .limit(1);
 
     if (!existing) {
@@ -370,6 +373,7 @@ export type ExpireOwnedDraftResult =
 export async function expireOwnedDraftHex(
   id: number,
   order: number,
+  graceMs = 0,
 ): Promise<ExpireOwnedDraftResult> {
   const db = getDb();
 
@@ -380,6 +384,7 @@ export async function expireOwnedDraftHex(
       .where(
         and(eq(hexes.id, id), eq(hexes.order, order), eq(hexes.draft, true)),
       )
+      .for("update")
       .limit(1);
 
     if (!existing) {
@@ -387,7 +392,7 @@ export async function expireOwnedDraftHex(
     }
 
     const now = new Date();
-    if (!isDraftExpired(existing, now.getTime(), 0)) {
+    if (!isDraftExpired(existing, now.getTime(), graceMs)) {
       return { status: "active" as const, hex: existing };
     }
 

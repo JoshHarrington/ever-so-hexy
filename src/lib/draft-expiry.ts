@@ -10,7 +10,7 @@ export const ACTIVE_KEEPALIVE_INTERVAL_MS = 5 * 60 * 1000;
 export const ACTIVE_RECENT_WINDOW_MS = 60 * 1000;
 
 export const SERVER_EXPIRY_GRACE_BUFFER_MS = 30 * 1000;
-export const BOARD_CACHE_REFRESH_THRESHOLD_MS = 12 * 60 * 1000;
+export const BOARD_CACHE_REFRESH_BUCKET_MS = 5 * 60 * 1000;
 
 export type KeepAliveReason = "activity" | "continue" | "refocus_grace";
 
@@ -49,12 +49,19 @@ export function shouldRevalidateBoardForExpiryExtension(
   previousTouched: boolean,
   nextTouched: boolean,
   previousExpiresAt: Date | string | null | undefined,
-  nowMs = Date.now(),
+  nextExpiresAt: Date | string | null | undefined,
+  options?: { alwaysRevalidateOnAdvance?: boolean },
 ): boolean {
   if (previousTouched !== nextTouched) return true;
-  const expiresMs = parseTimestampMs(previousExpiresAt);
-  if (expiresMs === null) return true;
-  return expiresMs - nowMs <= BOARD_CACHE_REFRESH_THRESHOLD_MS;
+  const prevMs = parseTimestampMs(previousExpiresAt);
+  const nextMs = parseTimestampMs(nextExpiresAt);
+  if (prevMs === null || nextMs === null) return true;
+  if (nextMs <= prevMs) return false;
+  if (options?.alwaysRevalidateOnAdvance) return true;
+  return (
+    Math.floor(prevMs / BOARD_CACHE_REFRESH_BUCKET_MS) !==
+    Math.floor(nextMs / BOARD_CACHE_REFRESH_BUCKET_MS)
+  );
 }
 
 export function formatCountdown(remainingMs: number): string {

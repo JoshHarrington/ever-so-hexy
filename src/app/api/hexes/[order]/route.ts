@@ -155,15 +155,13 @@ export async function DELETE(
 
       if (result.status === "not_found") {
         metric("hexy.draft.deleted", 1, { outcome: "not_found" });
-        const response = NextResponse.json(
+        return NextResponse.json(
           {
             error: "Draft hexagon not found or not owned by this session",
             expired: true,
           },
           { status: 404 },
         );
-        response.cookies.set(buildClearDraftCookieOptions());
-        return response;
       }
 
       revalidateTag(HEXES_CACHE_TAG, { expire: 0 });

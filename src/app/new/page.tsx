@@ -1,16 +1,11 @@
 import type { Metadata } from "next";
-import { revalidateTag } from "next/cache";
 import { HexEditor } from "@/components/HexEditor";
 import {
   isDraftExpired,
   SERVER_EXPIRY_GRACE_BUFFER_MS,
 } from "@/lib/draft-expiry";
 import { buildPublicHexLayers } from "@/lib/hex-layout";
-import {
-  deleteOwnedDraftHex,
-  getAllHexesOrdered,
-  HEXES_CACHE_TAG,
-} from "@/lib/hex-repository";
+import { getAllHexesOrdered } from "@/lib/hex-repository";
 import { getDraftHexIdFromCookies } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +29,7 @@ async function loadNewHexPageData() {
       (hex) => hex.draft && hex.id === draftHexId,
     );
     if (owned && isDraftExpired(owned, nowMs, SERVER_EXPIRY_GRACE_BUFFER_MS)) {
-      await deleteOwnedDraftHex(owned.id, owned.order);
-      revalidateTag(HEXES_CACHE_TAG, { expire: 0 });
+      // Keep rendering read-only; POST /api/hexes/draft performs atomic cleanup and revalidation.
       allHexes = fetchedHexes.filter((hex) => hex.id !== owned.id);
       effectiveDraftHexId = null;
     }

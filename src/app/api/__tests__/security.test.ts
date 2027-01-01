@@ -271,7 +271,48 @@ describe("API security invariants", () => {
     expect(mockKeepAliveOwnedDraftHex).toHaveBeenCalledWith(5, 5, "refocus_grace");
   });
 
-  it("DELETE /api/hexes/[order]?onlyIfExpired=true returns 409 when still active and 200 when expired", async () => {
+  it("POST /api/hexes/[order]/keep-alive rate-limits excessive requests with 429 and Retry-After", async () => {
+    mockGetDraftHexId.mockResolvedValue(5);
+    mockKeepAliveOwnedDraftHex.mockResolvedValue({
+      status: "ok",
+      shouldRevalidateBoard: false,
+      hex: {
+        id: 5,
+        order: 5,
+        draft: true,
+        touched: false,
+        countryCode: "GB",
+        trixels: createDefaultTrixels(),
+        createdAt: new Date("2027-01-01T12:00:00.000Z"),
+        updatedAt: new Date("2027-01-01T12:00:00.000Z"),
+        expiresAt: new Date("2027-01-01T12:10:00.000Z"),
+      },
+    });
+
+    const makeReq = () =>
+      new Request("http://localhost:3000/api/hexes/5/keep-alive", {
+        method: "POST",
+        headers: sameOriginHeaders({ "x-forwarded-for": "203.0.113.42" }),
+        body: JSON.stringify({ reason: "activity" }),
+      });
+
+    for (let i = 0; i < 30; i++) {
+      const res = await keepAliveDraft(makeReq(), {
+        params: Promise.resolve({ order: "5" }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    mockKeepAliveOwnedDraftHex.mockClear();
+    const blocked = await keepAliveDraft(makeReq(), {
+      params: Promise.resolve({ order: "5" }),
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect(mockKeepAliveOwnedDraftHex).not.toHaveBeenCalled();
+  });
+
+  it("DELETE /api/hexes/[order]?onlyIfExpired=true returns 409 when active, preserves cookie on 404, and clears on 200", async () => {
     mockGetDraftHexId.mockResolvedValue(5);
     mockExpireOwnedDraftHex.mockResolvedValue({
       status: "active",
@@ -299,6 +340,21 @@ describe("API security invariants", () => {
     expect(activeRes.headers.get("set-cookie")).toBeNull();
     expect(mockRevalidateTag).not.toHaveBeenCalled();
 
+    // A stale tab deleting an older order must NOT wipe a newer draft cookie.
+    mockGetDraftHexId.mockResolvedValue(99);
+    mockExpireOwnedDraftHex.mockResolvedValue({ status: "not_found" });
+    const notFoundRes = await deleteHex(
+      new Request("http://localhost:3000/api/hexes/5?onlyIfExpired=true", {
+        method: "DELETE",
+        headers: sameOriginHeaders(),
+      }),
+      { params: Promise.resolve({ order: "5" }) },
+    );
+    expect(notFoundRes.status).toBe(404);
+    expect(notFoundRes.headers.get("set-cookie")).toBeNull();
+    expect(mockRevalidateTag).not.toHaveBeenCalled();
+
+    mockGetDraftHexId.mockResolvedValue(5);
     mockExpireOwnedDraftHex.mockResolvedValue({ status: "deleted" });
     const expiredRes = await deleteHex(
       new Request("http://localhost:3000/api/hexes/5?onlyIfExpired=true", {
@@ -308,6 +364,7 @@ describe("API security invariants", () => {
       { params: Promise.resolve({ order: "5" }) },
     );
     expect(expiredRes.status).toBe(200);
+    expect(expiredRes.headers.get("set-cookie")).toContain("Max-Age=0");
     expect(mockRevalidateTag).toHaveBeenCalledWith("hexes", { expire: 0 });
   });
 });

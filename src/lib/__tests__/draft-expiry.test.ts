@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BOARD_CACHE_REFRESH_THRESHOLD_MS,
+  BOARD_CACHE_REFRESH_BUCKET_MS,
   computeDraftExpiresAt,
   EDITED_DRAFT_TTL_MS,
   EDITED_DRAFT_WARNING_MS,
@@ -76,42 +76,68 @@ describe("draft-expiry helpers", () => {
   });
 
   it("decides when extending a draft should revalidate the public board cache", () => {
-    const nowMs = Date.parse("2027-01-01T12:00:00.000Z");
+    const bucketStart = Math.floor(Date.parse("2027-01-01T12:00:00.000Z") / BOARD_CACHE_REFRESH_BUCKET_MS) * BOARD_CACHE_REFRESH_BUCKET_MS;
 
     // Untouched -> touched upgrade always revalidates
     expect(
       shouldRevalidateBoardForExpiryExtension(
         false,
         true,
-        new Date(nowMs + 25 * 60 * 1000),
-        nowMs,
+        new Date(bucketStart + 10 * 60 * 1000),
+        new Date(bucketStart + 30 * 60 * 1000),
       ),
     ).toBe(true);
 
-    // Null previous expiry always revalidates
-    expect(
-      shouldRevalidateBoardForExpiryExtension(true, true, null, nowMs),
-    ).toBe(true);
-
-    // Near-expiry extension revalidates
+    // Null previous or next expiry always revalidates
     expect(
       shouldRevalidateBoardForExpiryExtension(
         true,
         true,
-        new Date(nowMs + BOARD_CACHE_REFRESH_THRESHOLD_MS),
-        nowMs,
+        null,
+        new Date(bucketStart + 30 * 60 * 1000),
       ),
     ).toBe(true);
 
-    // Far-from-expiry extension skips cache bust
+    // Non-advancing extension skips cache bust
     expect(
       shouldRevalidateBoardForExpiryExtension(
         true,
         true,
-        new Date(nowMs + BOARD_CACHE_REFRESH_THRESHOLD_MS + 60_000),
-        nowMs,
+        new Date(bucketStart + 30 * 60 * 1000),
+        new Date(bucketStart + 30 * 60 * 1000),
       ),
     ).toBe(false);
+
+    // Same 5-minute bucket skips cache bust for rapid edits
+    expect(
+      shouldRevalidateBoardForExpiryExtension(
+        true,
+        true,
+        new Date(bucketStart + 60_000),
+        new Date(bucketStart + 120_000),
+      ),
+    ).toBe(false);
+
+    // Crossing a 5-minute bucket boundary revalidates so cache stays bounded
+    expect(
+      shouldRevalidateBoardForExpiryExtension(
+        true,
+        true,
+        new Date(bucketStart + BOARD_CACHE_REFRESH_BUCKET_MS - 1_000),
+        new Date(bucketStart + BOARD_CACHE_REFRESH_BUCKET_MS + 1_000),
+      ),
+    ).toBe(true);
+
+    // alwaysRevalidateOnAdvance (used by keep-alive) revalidates inside the same bucket
+    expect(
+      shouldRevalidateBoardForExpiryExtension(
+        true,
+        true,
+        new Date(bucketStart + 60_000),
+        new Date(bucketStart + 120_000),
+        { alwaysRevalidateOnAdvance: true },
+      ),
+    ).toBe(true);
   });
 
   it("formats countdown text cleanly across minutes and seconds", () => {

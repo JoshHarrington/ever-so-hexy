@@ -409,4 +409,265 @@ describe("HexEditor", () => {
       container.querySelector('svg#id-2 path[data-position="c5"]'),
     ).toHaveAttribute("fill", "#FB7185");
   });
+
+  it("ignores delayed 404 keep-alive responses from a previous draft generation after recovery", async () => {
+    const baseTime = new Date("2027-01-01T12:00:00.000Z");
+    vi.useFakeTimers();
+    vi.setSystemTime(baseTime);
+
+    const draftA = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      touched: false,
+      expiresAt: new Date(baseTime.getTime() + 60_000).toISOString(),
+      top: 3,
+      left: 3,
+      createdAt: baseTime.toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    const draftB = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      touched: false,
+      expiresAt: new Date(baseTime.getTime() + 10 * 60 * 1000).toISOString(),
+      top: 3,
+      left: 3,
+      createdAt: baseTime.toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    let resolveStaleKeepAlive!: (value: Response) => void;
+    const staleKeepAlivePromise = new Promise<Response>((resolve) => {
+      resolveStaleKeepAlive = resolve;
+    });
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/hexes/1/keep-alive" && init?.method === "POST") {
+        return staleKeepAlivePromise;
+      }
+      if (url === "/api/hexes/1?onlyIfExpired=true" && init?.method === "DELETE") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "deleted", redirectTo: "/" }),
+        };
+      }
+      if (url === "/api/hexes/draft" && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            draftHex: draftB,
+            layers: [[draftB]],
+            wrapperSize: { width: 12.6, height: 13.7 },
+            serverNow: baseTime.toISOString(),
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <HexEditor
+        initialLayers={[[draftA]]}
+        initialWrapperSize={{ width: 12.6, height: 13.7 }}
+        initialDraftHex={draftA}
+        initialServerNow={baseTime.toISOString()}
+      />,
+    );
+
+    // Trigger keep-alive on Draft A (left pending)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("expiry-continue-button"));
+      await Promise.resolve();
+    });
+
+    // Draft A expires while keep-alive is in flight
+    await act(async () => {
+      vi.advanceTimersByTime(61_000);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByRole("dialog", { name: "Your spot was released" }),
+    ).toBeInTheDocument();
+
+    // Recover into Draft B (even reusing order 1)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("expired-restart-button"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "Your spot was released" }),
+    ).not.toBeInTheDocument();
+
+    // Delayed 404 from Draft A resolves — must NOT mark Draft B expired
+    await act(async () => {
+      resolveStaleKeepAlive({
+        ok: false,
+        status: 404,
+        json: async () => ({ error: "not found" }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.queryByRole("dialog", { name: "Your spot was released" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("preserves local edits on recovery even when the first PATCH failed", async () => {
+    const baseTime = new Date("2027-01-01T12:00:00.000Z");
+    vi.useFakeTimers();
+    vi.setSystemTime(baseTime);
+
+    const untouchedDraft = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      touched: false,
+      expiresAt: new Date(baseTime.getTime() + 10 * 60 * 1000).toISOString(),
+      top: 3,
+      left: 3,
+      createdAt: baseTime.toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    const newDraft = {
+      empty: false as const,
+      order: 2,
+      draft: true,
+      touched: false,
+      expiresAt: new Date(baseTime.getTime() + 10 * 60 * 1000).toISOString(),
+      top: 3,
+      left: 10,
+      createdAt: baseTime.toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === "/api/hexes/1" && init?.method === "PATCH") {
+        return {
+          ok: false,
+          status: 404,
+          json: async () => ({ error: "expired" }),
+        };
+      }
+      if (url === "/api/hexes/draft" && init?.method === "POST") {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            draftHex: newDraft,
+            layers: [[newDraft]],
+            wrapperSize: { width: 19.6, height: 13.7 },
+            serverNow: baseTime.toISOString(),
+          }),
+        };
+      }
+      if (url === "/api/hexes/2" && init?.method === "PATCH") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "success",
+            serverNow: baseTime.toISOString(),
+            hex: {
+              touched: true,
+              expiresAt: new Date(baseTime.getTime() + 30 * 60 * 1000).toISOString(),
+            },
+          }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(
+      <HexEditor
+        initialLayers={[[untouchedDraft]]}
+        initialWrapperSize={{ width: 12.6, height: 13.7 }}
+        initialDraftHex={untouchedDraft}
+        initialServerNow={baseTime.toISOString()}
+      />,
+    );
+
+    const pathC5 = container.querySelector('svg#id-1 path[data-position="c5"]');
+    expect(pathC5).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.pointerDown(pathC5!, { pointerId: 1, pointerType: "mouse" });
+      fireEvent.pointerUp(pathC5!, { pointerId: 1, pointerType: "mouse" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Server returned 404 on first PATCH -> touched stayed false, yet recovery must keep local paint
+    expect(
+      screen.getByRole("dialog", { name: "Your spot was released" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("expired-recover-button")).toHaveTextContent(
+      "Continue in a new spot",
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("expired-recover-button"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const patchCall = fetchMock.mock.calls.find(
+      (call) => call[0] === "/api/hexes/2" && call[1]?.method === "PATCH",
+    );
+    expect(patchCall).toBeDefined();
+    const patchBody = JSON.parse(patchCall![1].body as string) as {
+      trixels: Record<string, string>;
+    };
+    expect(patchBody.trixels.c5).toBe("#FB7185");
+    expect(
+      container.querySelector('svg#id-2 path[data-position="c5"]'),
+    ).toHaveAttribute("fill", "#FB7185");
+  });
+
+  it("moves focus into the expiry warning modal when it opens", () => {
+    const baseTime = new Date("2027-01-01T12:00:00.000Z");
+    vi.useFakeTimers();
+    vi.setSystemTime(baseTime);
+
+    const draftHex = {
+      empty: false as const,
+      order: 1,
+      draft: true,
+      touched: false,
+      expiresAt: new Date(baseTime.getTime() + 60_000).toISOString(),
+      top: 3,
+      left: 3,
+      createdAt: baseTime.toISOString(),
+      countryCode: "GB",
+      trixels: createDefaultTrixels(),
+    };
+
+    render(
+      <HexEditor
+        initialLayers={[[draftHex]]}
+        initialWrapperSize={{ width: 12.6, height: 13.7 }}
+        initialDraftHex={draftHex}
+        initialServerNow={baseTime.toISOString()}
+      />,
+    );
+
+    const continueBtn = screen.getByTestId("expiry-continue-button");
+    expect(continueBtn).toHaveFocus();
+  });
 });

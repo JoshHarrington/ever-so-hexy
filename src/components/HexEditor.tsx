@@ -98,6 +98,11 @@ export function HexEditor({
   const initialExpiresAtMs = parseTimestampMs(initialDraftHex?.expiresAt);
   const initialClockOffsetMs = computeInitialClockOffsetMs(initialServerNow);
 
+  const draftGenerationRef = useRef(0);
+  const latestAppliedExpiresAtMsRef = useRef<number | null>(initialExpiresAtMs);
+  const latestAppliedTouchedRef = useRef<boolean>(
+    Boolean(initialDraftHex?.touched),
+  );
   const clockOffsetMsRef = useRef<number>(initialClockOffsetMs);
   const lastUserActivityAtRef = useRef<number>(0);
   const lastServerSyncAtRef = useRef<number>(0);
@@ -129,6 +134,9 @@ export function HexEditor({
   const [draftModalOpen, setDraftModalOpen] = useState(false);
   const [isReady, setIsReady] = useState(false);
   const [touched, setTouched] = useState<boolean>(
+    Boolean(initialDraftHex?.touched),
+  );
+  const [hasLocalEdits, setHasLocalEdits] = useState<boolean>(
     Boolean(initialDraftHex?.touched),
   );
   const [expiresAtMs, setExpiresAtMs] = useState<number | null>(
@@ -182,15 +190,33 @@ export function HexEditor({
         touched?: boolean;
         serverNow?: string;
       },
-      options?: { broadcast?: boolean },
+      options?: { broadcast?: boolean; replaceDraft?: boolean },
     ) => {
+      const replaceDraft = Boolean(options?.replaceDraft);
+      const nextExpiresAtMs =
+        timing.expiresAt !== undefined
+          ? parseTimestampMs(timing.expiresAt)
+          : undefined;
+
+      // Reject superseded timing snapshots for the same draft so a delayed
+      // response or BroadcastChannel message cannot shorten a newer deadline.
+      if (
+        !replaceDraft &&
+        nextExpiresAtMs !== undefined &&
+        nextExpiresAtMs !== null &&
+        latestAppliedExpiresAtMsRef.current !== null &&
+        nextExpiresAtMs < latestAppliedExpiresAtMsRef.current
+      ) {
+        return false;
+      }
+
       const serverMs = parseTimestampMs(timing.serverNow);
       if (serverMs !== null) {
         clockOffsetMsRef.current = serverMs - Date.now();
       }
 
-      const nextExpiresAtMs = parseTimestampMs(timing.expiresAt);
-      if (timing.expiresAt !== undefined) {
+      if (nextExpiresAtMs !== undefined) {
+        latestAppliedExpiresAtMsRef.current = nextExpiresAtMs;
         setExpiresAtMs(nextExpiresAtMs);
         setRemainingMs(
           nextExpiresAtMs === null
@@ -199,8 +225,13 @@ export function HexEditor({
         );
       }
 
+      let resolvedTouched = latestAppliedTouchedRef.current;
       if (timing.touched !== undefined) {
-        setTouched(timing.touched);
+        resolvedTouched = replaceDraft
+          ? timing.touched
+          : latestAppliedTouchedRef.current || timing.touched;
+        latestAppliedTouchedRef.current = resolvedTouched;
+        setTouched(resolvedTouched);
       }
 
       lastServerSyncAtRef.current = Date.now();
@@ -215,11 +246,13 @@ export function HexEditor({
           type: "sync",
           order: timing.order,
           expiresAt: timing.expiresAt,
-          touched: Boolean(timing.touched),
+          touched: resolvedTouched,
           serverNow: timing.serverNow,
         };
         broadcastChannelRef.current.postMessage(message);
       }
+
+      return true;
     },
     [],
   );
@@ -293,10 +326,15 @@ export function HexEditor({
     draftRequestRef.current
       .then((data) => {
         if (!active) return;
+        draftGenerationRef.current += 1;
+        keepAliveInFlightRef.current = false;
+        expireCheckInFlightRef.current = false;
+        refocusGraceUsedForDeadlineRef.current = null;
         setLayers(data.layers);
         setWrapperSize(data.wrapperSize);
         setDraftHex(data.draftHex);
         setTrixels(data.draftHex.trixels);
+        setHasLocalEdits(Boolean(data.draftHex.touched));
         latestTrixelsRef.current = data.draftHex.trixels;
         lastUserActivityAtRef.current = Date.now();
         applyServerTiming(
@@ -306,7 +344,7 @@ export function HexEditor({
             touched: Boolean(data.draftHex.touched),
             serverNow: data.serverNow,
           },
-          { broadcast: false },
+          { broadcast: false, replaceDraft: true },
         );
       })
       .catch((error: unknown) => {
@@ -430,6 +468,7 @@ export function HexEditor({
         return false;
       }
 
+      const generation = draftGenerationRef.current;
       keepAliveInFlightRef.current = true;
       if (reason === "continue") {
         setIsExtending(true);
@@ -446,6 +485,10 @@ export function HexEditor({
           body: JSON.stringify({ reason }),
         });
 
+        if (draftGenerationRef.current !== generation) {
+          return false;
+        }
+
         if (response.status === 404 || response.status === 410) {
           setIsExpired(true);
           setRemainingMs(0);
@@ -458,6 +501,10 @@ export function HexEditor({
           touched?: boolean;
           serverNow?: string;
         };
+
+        if (draftGenerationRef.current !== generation) {
+          return false;
+        }
 
         if (!response.ok) {
           throw new Error(payload.error ?? "Could not extend your draft.");
@@ -479,6 +526,9 @@ export function HexEditor({
         });
         return true;
       } catch (error) {
+        if (draftGenerationRef.current !== generation) {
+          return false;
+        }
         if (reason === "continue") {
           setErrorMessage(
             error instanceof Error
@@ -488,9 +538,11 @@ export function HexEditor({
         }
         return false;
       } finally {
-        keepAliveInFlightRef.current = false;
-        if (reason === "continue") {
-          setIsExtending(false);
+        if (draftGenerationRef.current === generation) {
+          keepAliveInFlightRef.current = false;
+          if (reason === "continue") {
+            setIsExtending(false);
+          }
         }
       }
     },
@@ -502,6 +554,7 @@ export function HexEditor({
       return;
     }
 
+    const generation = draftGenerationRef.current;
     expireCheckInFlightRef.current = true;
     try {
       const response = await fetch(
@@ -512,12 +565,19 @@ export function HexEditor({
         },
       );
 
+      if (draftGenerationRef.current !== generation) {
+        return;
+      }
+
       if (response.status === 409) {
         const payload = (await response.json().catch(() => ({}))) as {
           expiresAt?: string | null;
           touched?: boolean;
           serverNow?: string;
         };
+        if (draftGenerationRef.current !== generation) {
+          return;
+        }
         applyServerTiming({
           order: draftHex.order,
           expiresAt: payload.expiresAt,
@@ -534,7 +594,9 @@ export function HexEditor({
     } catch {
       // Network error at 0:00 — keep the modal visible and let the next tick retry.
     } finally {
-      expireCheckInFlightRef.current = false;
+      if (draftGenerationRef.current === generation) {
+        expireCheckInFlightRef.current = false;
+      }
     }
   }, [applyServerTiming, draftHex]);
 
@@ -617,6 +679,7 @@ export function HexEditor({
   const persistTrixels = useCallback(
     async (nextTrixels: TrixelMap) => {
       if (!draftHex) return;
+      const generation = draftGenerationRef.current;
       setSaveState("saving");
       setErrorMessage(null);
 
@@ -629,6 +692,10 @@ export function HexEditor({
           },
           body: JSON.stringify({ trixels: nextTrixels }),
         });
+
+        if (draftGenerationRef.current !== generation) {
+          return;
+        }
 
         if (response.status === 404 || response.status === 410) {
           setIsExpired(true);
@@ -646,6 +713,10 @@ export function HexEditor({
           };
         };
 
+        if (draftGenerationRef.current !== generation) {
+          return;
+        }
+
         if (!response.ok) {
           throw new Error(payload.error ?? "Could not save your changes.");
         }
@@ -661,6 +732,9 @@ export function HexEditor({
           });
         }
       } catch (error) {
+        if (draftGenerationRef.current !== generation) {
+          return;
+        }
         setSaveState("error");
         setErrorMessage(
           error instanceof Error
@@ -689,6 +763,7 @@ export function HexEditor({
       };
       latestTrixelsRef.current = updated;
       setTrixels(updated);
+      setHasLocalEdits(true);
       setSaveState("idle");
     },
     [markActive],
@@ -706,6 +781,7 @@ export function HexEditor({
       const updated = createDefaultTrixels(hexColour);
       latestTrixelsRef.current = updated;
       setTrixels(updated);
+      setHasLocalEdits(true);
       void persistTrixels(updated);
     },
     [markActive, persistTrixels],
@@ -717,6 +793,7 @@ export function HexEditor({
 
   const handlePublish = async () => {
     if (!draftHex || !publishEnabled || isPublishing) return;
+    const generation = draftGenerationRef.current;
     setIsPublishing(true);
     setErrorMessage(null);
 
@@ -730,6 +807,10 @@ export function HexEditor({
         body: JSON.stringify({ trixels: latestTrixelsRef.current }),
       });
 
+      if (draftGenerationRef.current !== generation) {
+        return;
+      }
+
       if (response.status === 404 || response.status === 410) {
         setIsPublishing(false);
         setIsExpired(true);
@@ -742,6 +823,10 @@ export function HexEditor({
         redirectTo?: string;
       };
 
+      if (draftGenerationRef.current !== generation) {
+        return;
+      }
+
       if (!response.ok) {
         throw new Error(payload.error ?? "Unable to publish hexagon.");
       }
@@ -749,6 +834,9 @@ export function HexEditor({
       router.push(payload.redirectTo ?? `/#${draftHex.order}`);
       router.refresh();
     } catch (error) {
+      if (draftGenerationRef.current !== generation) {
+        return;
+      }
       setIsPublishing(false);
       setErrorMessage(
         error instanceof Error
@@ -791,13 +879,15 @@ export function HexEditor({
     }
   };
 
+  const hasDesignToRecover = touched || hasLocalEdits;
+
   const handleRecoverInNewSpot = async () => {
     if (isRecovering) return;
     setIsRecovering(true);
     setErrorMessage(null);
 
     const savedDesign = latestTrixelsRef.current;
-    const preserveDesign = touched;
+    const preserveDesign = hasDesignToRecover;
 
     try {
       const createRes = await fetch("/api/hexes/draft", {
@@ -847,6 +937,10 @@ export function HexEditor({
         nextServerNow = patchPayload.serverNow ?? nextServerNow;
       }
 
+      draftGenerationRef.current += 1;
+      keepAliveInFlightRef.current = false;
+      expireCheckInFlightRef.current = false;
+      setIsExtending(false);
       draftRequestRef.current = null;
       refocusGraceUsedForDeadlineRef.current = null;
       lastUserActivityAtRef.current = Date.now();
@@ -855,6 +949,7 @@ export function HexEditor({
       setDraftHex(createPayload.draftHex);
       latestTrixelsRef.current = nextTrixels;
       setTrixels(nextTrixels);
+      setHasLocalEdits(preserveDesign || Boolean(nextTouched));
       setSaveState(preserveDesign ? "saved" : "idle");
       setIsExpired(false);
       applyServerTiming(
@@ -864,7 +959,7 @@ export function HexEditor({
           touched: nextTouched,
           serverNow: nextServerNow,
         },
-        { broadcast: false },
+        { broadcast: false, replaceDraft: true },
       );
       requestAnimationFrame(centerOnDraftHex);
     } catch (error) {
@@ -1061,21 +1156,23 @@ export function HexEditor({
       {isExpired ? (
         <Modal title="Your spot was released">
           <p className="mb-5 text-slate-600">
-            {touched
+            {hasDesignToRecover
               ? "This draft timed out after 30 minutes of inactivity, but your design is still here."
               : "This untouched draft timed out after 10 minutes of inactivity."}
           </p>
           <div className="flex flex-wrap items-center gap-3">
             <TextBadge
               testId={
-                touched ? "expired-recover-button" : "expired-restart-button"
+                hasDesignToRecover
+                  ? "expired-recover-button"
+                  : "expired-restart-button"
               }
               onClick={handleRecoverInNewSpot}
               disabled={isRecovering}
             >
               {isRecovering
                 ? "Reserving…"
-                : touched
+                : hasDesignToRecover
                   ? "Continue in a new spot"
                   : "Start a new hexagon"}
             </TextBadge>

@@ -4,10 +4,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { HEXES_CACHE_TAG, keepAliveOwnedDraftHex } from "@/lib/hex-repository";
 import {
+  checkRateLimit,
+  getClientRateLimitKey,
+  recordRateLimitHit,
+} from "@/lib/rate-limit";
+import {
   assertSameOrigin,
   buildClearDraftCookieOptions,
   getDraftHexIdFromCookies,
 } from "@/lib/session";
+
+const KEEP_ALIVE_LIMIT = 30;
+const KEEP_ALIVE_WINDOW_MS = 5 * 60 * 1000;
 
 const keepAliveBodySchema = z
   .object({
@@ -72,6 +80,25 @@ export async function POST(
       }
     }
   }
+
+  const rateKey = getClientRateLimitKey(request);
+  const rate = checkRateLimit(
+    "draft_keep_alive",
+    rateKey,
+    KEEP_ALIVE_LIMIT,
+    KEEP_ALIVE_WINDOW_MS,
+  );
+  if (!rate.allowed) {
+    metric("hexy.draft.keep_alive", 1, { outcome: "rate_limited", reason });
+    return NextResponse.json(
+      { error: "Too many keep-alive requests. Please slow down." },
+      {
+        status: 429,
+        headers: { "Retry-After": String(rate.retryAfterSeconds) },
+      },
+    );
+  }
+  recordRateLimitHit("draft_keep_alive", rateKey, KEEP_ALIVE_WINDOW_MS);
 
   try {
     const result = await keepAliveOwnedDraftHex(draftHexId, order, reason);
